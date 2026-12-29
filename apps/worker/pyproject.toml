@@ -1,0 +1,19 @@
+[project]
+name = "argus-worker"
+version = "0.1.0"
+description = "Argus Free Python Analysis Worker"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.9.0",
+    "httpx>=0.27.0",
+    "python-dotenv>=1.0.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+]
+
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
