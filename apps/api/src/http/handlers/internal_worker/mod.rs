@@ -107,9 +107,9 @@ pub async fn claim_job(
         )
         UPDATE scans s
         SET status = 'running', started_at = NOW(), updated_at = NOW()
-        FROM next_scan n
-        INNER JOIN projects p ON p.id = s.project_id
+        FROM next_scan n, projects p
         WHERE s.id = n.id
+          AND p.id = s.project_id
         RETURNING s.id AS scan_id, s.project_id, p.name AS project_name
         "#,
     )

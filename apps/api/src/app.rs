@@ -50,7 +50,9 @@ pub fn build_app(state: AppState) -> Router {
         )
         .route(
             "/api/v1/projects/:project_id",
-            get(projects::get_project).delete(projects::delete_project),
+            get(projects::get_project)
+                .patch(projects::update_project)
+                .delete(projects::delete_project),
         )
         .route(
             "/api/v1/projects/:project_id/upload",

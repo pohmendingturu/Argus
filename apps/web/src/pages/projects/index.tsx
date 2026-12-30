@@ -17,6 +17,7 @@ export default function ProjectsPage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "archived">("all");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,6 +65,24 @@ export default function ProjectsPage() {
     }
   }
 
+  async function handleToggleArchive(project: Project) {
+    setError(null);
+    const nextStatus = project.status === "archived" ? "active" : "archived";
+    try {
+      const data = await apiRequest<{ project: Project }>(`/projects/${project.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      setProjects((prev) =>
+        prev.map((p) => (p.id === project.id ? data.project : p))
+      );
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Gagal memperbarui status proyek."
+      );
+    }
+  }
+
   async function handleDelete(projectId: string) {
     setError(null);
     try {
@@ -74,14 +93,34 @@ export default function ProjectsPage() {
     }
   }
 
+  const filteredProjects = projects.filter((p) =>
+    statusFilter === "all" ? true : p.status === statusFilter
+  );
+
   return (
     <main className="min-h-screen bg-zinc-950 text-zinc-100 p-6 md:p-8 max-w-5xl mx-auto">
-      <div className="flex items-center justify-between gap-4 mb-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
         <div>
           <Link href="/dashboard" className="text-xs text-zinc-400 hover:text-zinc-200">
             ← Dashboard
           </Link>
           <h1 className="text-xl font-semibold mt-1">Projects</h1>
+        </div>
+        <div className="flex items-center gap-2 text-xs">
+          {(["all", "active", "archived"] as const).map((status) => (
+            <button
+              key={status}
+              type="button"
+              onClick={() => setStatusFilter(status)}
+              className={`rounded-md border px-3 py-1.5 capitalize transition ${
+                statusFilter === status
+                  ? "border-emerald-500 bg-emerald-500/10 text-emerald-300"
+                  : "border-zinc-800 text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              {status === "all" ? "Semua" : status}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -125,13 +164,15 @@ export default function ProjectsPage() {
 
       {loading ? (
         <p className="text-sm text-zinc-400">Memuat daftar proyek...</p>
-      ) : projects.length === 0 ? (
+      ) : filteredProjects.length === 0 ? (
         <div className="rounded-lg border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-400">
-          Belum ada proyek. Buat proyek pertama untuk mulai mengunggah ZIP.
+          {projects.length === 0
+            ? "Belum ada proyek. Buat proyek pertama untuk mulai mengunggah ZIP."
+            : "Tidak ada proyek dengan status tersebut."}
         </div>
       ) : (
         <div className="space-y-3">
-          {projects.map((project) => (
+          {filteredProjects.map((project) => (
             <div
               key={project.id}
               className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
@@ -150,13 +191,20 @@ export default function ProjectsPage() {
                   Status: {project.status} · Ukuran: {formatBytes(project.size_bytes)}
                 </p>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <Link
                   href={`/projects/${project.id}`}
                   className="rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:bg-zinc-800 transition"
                 >
                   Detail
                 </Link>
+                <button
+                  type="button"
+                  onClick={() => handleToggleArchive(project)}
+                  className="rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800 transition"
+                >
+                  {project.status === "archived" ? "Aktifkan" : "Arsipkan"}
+                </button>
                 <button
                   type="button"
                   onClick={() => handleDelete(project.id)}

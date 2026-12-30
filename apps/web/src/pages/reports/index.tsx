@@ -137,21 +137,29 @@ export default function ReportsPage() {
     }
   }
 
+  function handleExportPdf() {
+    if (!report) return;
+    window.print();
+  }
+
   return (
-    <main className="min-h-screen bg-zinc-950 text-zinc-100 p-6 md:p-8 max-w-5xl mx-auto">
-      <div className="mb-6">
-        <Link href="/dashboard" className="text-xs text-zinc-400 hover:text-zinc-200">
+    <main className="min-h-screen bg-zinc-950 text-zinc-100 p-6 md:p-8 max-w-5xl mx-auto print:bg-white print:text-black print:p-0">
+      <div className="mb-6 print:mb-4">
+        <Link
+          href="/dashboard"
+          className="text-xs text-zinc-400 hover:text-zinc-200 print:hidden"
+        >
           ← Dashboard
         </Link>
         <h1 className="text-xl font-semibold mt-1">Scan Reports</h1>
-        <p className="text-sm text-zinc-400 mt-1">
-          Ringkasan hasil analisis proyek, versi scanner, dan ekspor laporan JSON.
+        <p className="text-sm text-zinc-400 mt-1 print:text-zinc-600">
+          Ringkasan hasil analisis proyek, versi scanner, dan ekspor laporan JSON / PDF.
         </p>
       </div>
 
       <form
         onSubmit={handleSubmit}
-        className="mb-6 rounded-lg border border-zinc-800 bg-zinc-900/50 p-4 flex flex-col sm:flex-row gap-3"
+        className="mb-6 rounded-lg border border-zinc-800 bg-zinc-900/50 p-4 flex flex-col sm:flex-row gap-3 print:hidden"
       >
         <input
           type="text"
@@ -170,27 +178,27 @@ export default function ReportsPage() {
       </form>
 
       {error && (
-        <div className="mb-4 rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-sm text-red-300">
+        <div className="mb-4 rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-sm text-red-300 print:hidden">
           {error}
         </div>
       )}
 
       {!report && !loading && (
-        <div className="rounded-lg border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-400">
+        <div className="rounded-lg border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-400 print:hidden">
           Masukkan Scan ID untuk melihat ringkasan laporan analisis.
         </div>
       )}
 
       {report && (
         <div className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-lg border border-zinc-800 bg-zinc-900/50 p-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-lg border border-zinc-800 bg-zinc-900/50 p-5 print:border-zinc-300 print:bg-white">
             <div>
-              <h2 className="text-lg font-semibold text-zinc-100">
+              <h2 className="text-lg font-semibold text-zinc-100 print:text-black">
                 {report.scan.project_name}
               </h2>
-              <p className="text-xs text-zinc-400 mt-1 tabular-nums">
+              <p className="text-xs text-zinc-400 mt-1 tabular-nums print:text-zinc-600">
                 Scan ID: {report.scan.scan_id} · Status:{" "}
-                <span className="capitalize text-zinc-200">
+                <span className="capitalize text-zinc-200 print:text-black">
                   {report.scan.status}
                 </span>
                 {report.scan.duration_ms !== null
@@ -199,13 +207,20 @@ export default function ReportsPage() {
               </p>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0 print:hidden">
               <Link
                 href={`/findings?scan_id=${report.scan.scan_id}`}
                 className="rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:bg-zinc-800 transition"
               >
                 Lihat Findings
               </Link>
+              <button
+                type="button"
+                onClick={handleExportPdf}
+                className="rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:bg-zinc-800 transition"
+              >
+                Export PDF
+              </button>
               <button
                 type="button"
                 disabled={exporting}
@@ -227,10 +242,10 @@ export default function ReportsPage() {
             ].map((item) => (
               <div
                 key={item.label}
-                className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4"
+                className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4 print:border-zinc-300 print:bg-white"
               >
-                <p className="text-xs text-zinc-400">{item.label}</p>
-                <p className="text-2xl font-semibold text-zinc-100 mt-1 tabular-nums">
+                <p className="text-xs text-zinc-400 print:text-zinc-600">{item.label}</p>
+                <p className="text-2xl font-semibold text-zinc-100 mt-1 tabular-nums print:text-black">
                   {item.value}
                 </p>
               </div>
@@ -238,23 +253,23 @@ export default function ReportsPage() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <section className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-5">
-              <h3 className="text-sm font-medium text-zinc-200 mb-3">
+            <section className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-5 print:border-zinc-300 print:bg-white">
+              <h3 className="text-sm font-medium text-zinc-200 mb-3 print:text-black">
                 Temuan per Kategori
               </h3>
               {report.by_category.length === 0 ? (
-                <p className="text-sm text-zinc-400">Belum ada temuan.</p>
+                <p className="text-sm text-zinc-400 print:text-zinc-600">Belum ada temuan.</p>
               ) : (
                 <ul className="space-y-2 text-sm">
                   {report.by_category.map((row) => (
                     <li
                       key={row.category}
-                      className="flex items-center justify-between border-b border-zinc-800/70 pb-1.5 last:border-b-0"
+                      className="flex items-center justify-between border-b border-zinc-800/70 pb-1.5 last:border-b-0 print:border-zinc-300"
                     >
-                      <span className="capitalize text-zinc-300">
+                      <span className="capitalize text-zinc-300 print:text-black">
                         {row.category}
                       </span>
-                      <span className="font-medium text-zinc-100 tabular-nums">
+                      <span className="font-medium text-zinc-100 tabular-nums print:text-black">
                         {row.count}
                       </span>
                     </li>
@@ -263,12 +278,12 @@ export default function ReportsPage() {
               )}
             </section>
 
-            <section className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-5">
-              <h3 className="text-sm font-medium text-zinc-200 mb-3">
+            <section className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-5 print:border-zinc-300 print:bg-white">
+              <h3 className="text-sm font-medium text-zinc-200 mb-3 print:text-black">
                 Scanner &amp; Versi Aturan
               </h3>
               {report.tools.length === 0 ? (
-                <p className="text-sm text-zinc-400">
+                <p className="text-sm text-zinc-400 print:text-zinc-600">
                   Belum ada metadata scanner yang tercatat.
                 </p>
               ) : (
@@ -276,18 +291,18 @@ export default function ReportsPage() {
                   {report.tools.map((tool) => (
                     <li
                       key={tool.tool_name}
-                      className="flex items-center justify-between border-b border-zinc-800/70 pb-1.5 last:border-b-0"
+                      className="flex items-center justify-between border-b border-zinc-800/70 pb-1.5 last:border-b-0 print:border-zinc-300"
                     >
                       <div>
-                        <p className="text-zinc-200 font-medium">
+                        <p className="text-zinc-200 font-medium print:text-black">
                           {tool.tool_name}
                         </p>
-                        <p className="text-xs text-zinc-500">
+                        <p className="text-xs text-zinc-500 print:text-zinc-600">
                           Version: {tool.tool_version ?? "-"} · Ruleset:{" "}
                           {tool.ruleset_version ?? "-"}
                         </p>
                       </div>
-                      <span className="text-xs capitalize text-zinc-400">
+                      <span className="text-xs capitalize text-zinc-400 print:text-zinc-600">
                         {tool.status}
                       </span>
                     </li>

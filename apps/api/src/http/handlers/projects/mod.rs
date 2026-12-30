@@ -19,6 +19,13 @@ pub struct CreateProjectRequest {
     pub description: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct UpdateProjectRequest {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub status: Option<String>, // "active" | "archived"
+}
+
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct ProjectResponse {
     pub id: Uuid,
@@ -148,6 +155,89 @@ pub async fn get_project(
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "message": "Failed to fetch project" })),
+        )
+    })?
+    .ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "message": "Project not found" })),
+        )
+    })?;
+
+    Ok(Json(json!({ "project": project })))
+}
+
+pub async fn update_project(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    Path(project_id): Path<Uuid>,
+    Json(payload): Json<UpdateProjectRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let pool = state.db.as_ref().ok_or_else(|| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "message": "Database is not connected" })),
+        )
+    })?;
+
+    let next_status = match payload.status.as_deref() {
+        Some(raw) => {
+            let s = raw.trim().to_lowercase();
+            if !matches!(s.as_str(), "active" | "archived") {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "message": "Status must be 'active' or 'archived'" })),
+                ));
+            }
+            Some(s)
+        }
+        None => None,
+    };
+
+    let next_name = match payload.name.as_deref() {
+        Some(raw) => {
+            let n = raw.trim();
+            if n.is_empty() || n.len() > 150 {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "message": "Project name must be between 1 and 150 characters" })),
+                ));
+            }
+            Some(n.to_string())
+        }
+        None => None,
+    };
+
+    let next_description = payload
+        .description
+        .as_deref()
+        .map(str::trim)
+        .map(str::to_string);
+
+    let project = sqlx::query_as::<_, ProjectResponse>(
+        r#"
+        UPDATE projects
+        SET name = COALESCE($1, name),
+            description = COALESCE($2, description),
+            status = COALESCE($3, status),
+            updated_at = NOW()
+        WHERE id = $4 AND user_id = $5
+        RETURNING id, name, description, status, languages, frameworks,
+                  total_files, total_dirs, size_bytes, last_scan_at,
+                  created_at, updated_at
+        "#,
+    )
+    .bind(next_name)
+    .bind(next_description)
+    .bind(next_status)
+    .bind(project_id)
+    .bind(auth_user.id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "message": "Failed to update project" })),
         )
     })?
     .ok_or_else(|| {

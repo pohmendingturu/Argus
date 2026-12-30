@@ -12,6 +12,21 @@ function formatBytes(bytes: number): string {
   return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
+function formatDateTime(value: string | null): string {
+  if (!value) return "Belum pernah";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString("id-ID", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
+
+function toStringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((item) => String(item)).filter(Boolean);
+}
+
 export default function ProjectDetailPage() {
   const router = useRouter();
   const { id } = router.query;
@@ -19,6 +34,8 @@ export default function ProjectDetailPage() {
   const [file, setFile] = useState<File | null>(null);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -87,6 +104,63 @@ export default function ProjectDetailPage() {
     }
   }
 
+  async function handleStartScan() {
+    if (!project) return;
+    setScanning(true);
+    setMessage(null);
+    setError(null);
+
+    try {
+      await apiRequest(`/projects/${project.id}/scans`, {
+        method: "POST",
+      });
+      setMessage("Scan berhasil dimasukkan ke antrean worker.");
+      await loadProject(project.id);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Gagal memulai scan.");
+    } finally {
+      setScanning(false);
+    }
+  }
+
+  async function handleToggleArchive() {
+    if (!project) return;
+    setUpdatingStatus(true);
+    setMessage(null);
+    setError(null);
+
+    const nextStatus = project.status === "archived" ? "active" : "archived";
+    try {
+      const data = await apiRequest<{ project: Project }>(`/projects/${project.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      setProject(data.project);
+      setMessage(
+        nextStatus === "archived"
+          ? "Proyek berhasil diarsipkan."
+          : "Proyek berhasil diaktifkan kembali."
+      );
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Gagal memperbarui status proyek."
+      );
+    } finally {
+      setUpdatingStatus(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (!project) return;
+    setError(null);
+    try {
+      await apiRequest<void>(`/projects/${project.id}`, { method: "DELETE" });
+      router.replace("/projects");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Gagal menghapus proyek.");
+    }
+  }
+
   if (loading) {
     return (
       <main className="min-h-screen bg-zinc-950 text-zinc-400 p-8 text-sm">
@@ -94,6 +168,9 @@ export default function ProjectDetailPage() {
       </main>
     );
   }
+
+  const languages = project ? toStringList(project.languages) : [];
+  const frameworks = project ? toStringList(project.frameworks) : [];
 
   return (
     <main className="min-h-screen bg-zinc-950 text-zinc-100 p-6 md:p-8 max-w-4xl mx-auto">
@@ -115,10 +192,39 @@ export default function ProjectDetailPage() {
 
       {project && (
         <>
-          <h1 className="text-2xl font-semibold mt-2">{project.name}</h1>
-          {project.description && (
-            <p className="text-sm text-zinc-400 mt-1">{project.description}</p>
-          )}
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 mt-2">
+            <div className="min-w-0">
+              <h1 className="text-2xl font-semibold">{project.name}</h1>
+              {project.description && (
+                <p className="text-sm text-zinc-400 mt-1">{project.description}</p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleStartScan}
+                disabled={scanning || project.size_bytes === 0}
+                className="rounded-md bg-emerald-500 px-3.5 py-1.5 text-sm font-medium text-zinc-950 hover:bg-emerald-400 disabled:opacity-50 transition"
+              >
+                {scanning ? "Memulai..." : "Jalankan Scan"}
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleArchive}
+                disabled={updatingStatus}
+                className="rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:bg-zinc-800 disabled:opacity-50 transition"
+              >
+                {project.status === "archived" ? "Aktifkan" : "Arsipkan"}
+              </button>
+              <button
+                type="button"
+                onClick={handleDelete}
+                className="rounded-md border border-red-900/60 px-3 py-1.5 text-sm text-red-300 hover:bg-red-950/50 transition"
+              >
+                Hapus
+              </button>
+            </div>
+          </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6">
             <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-3">
@@ -138,6 +244,27 @@ export default function ProjectDetailPage() {
             <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-3">
               <p className="text-xs text-zinc-400">Total Direktori</p>
               <p className="text-sm font-medium mt-1 tabular-nums">{project.total_dirs}</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
+            <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-3">
+              <p className="text-xs text-zinc-400">Bahasa Pemrograman</p>
+              <p className="text-sm text-zinc-200 mt-1">
+                {languages.length > 0 ? languages.join(", ") : "Belum terdeteksi"}
+              </p>
+            </div>
+            <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-3">
+              <p className="text-xs text-zinc-400">Framework</p>
+              <p className="text-sm text-zinc-200 mt-1">
+                {frameworks.length > 0 ? frameworks.join(", ") : "Belum terdeteksi"}
+              </p>
+            </div>
+            <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-3">
+              <p className="text-xs text-zinc-400">Last Scan</p>
+              <p className="text-sm text-zinc-200 mt-1 tabular-nums">
+                {formatDateTime(project.last_scan_at)}
+              </p>
             </div>
           </div>
 
