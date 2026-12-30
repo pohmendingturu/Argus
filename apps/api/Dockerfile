@@ -1,4 +1,4 @@
-FROM rust:1.83-slim AS builder
+FROM rust:1-slim-bookworm AS builder
 
 WORKDIR /app
 COPY Cargo.toml Cargo.lock build.rs ./
@@ -16,6 +16,7 @@ COPY --from=builder /app/target/release/argus-api /usr/local/bin/argus-api
 RUN mkdir -p /app/storage/app/private/uploads && chown -R argus:argus /app
 
 USER argus
+ENV APP_HOST=0.0.0.0
 EXPOSE 8000
 
 CMD ["argus-api"]
