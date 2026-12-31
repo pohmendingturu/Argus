@@ -1,7 +1,8 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/router";
+import { LogOut, ShieldCheck, User as UserIcon } from "lucide-react";
 import { apiRequest, ApiError } from "@/lib/api";
-import { getToken, clearToken } from "@/lib/auth";
+import { clearToken, getToken } from "@/lib/auth";
 import AppShell from "@/components/layout/AppShell";
 
 interface UserProfile {
@@ -61,9 +62,7 @@ export default function SettingsPage() {
           return;
         }
         setError(
-          err instanceof ApiError
-            ? err.message
-            : "Gagal memuat profil pengguna. Pastikan API backend berjalan."
+          err instanceof ApiError ? err.message : "Gagal memuat profil akun."
         );
       } finally {
         setLoading(false);
@@ -75,16 +74,14 @@ export default function SettingsPage() {
     e.preventDefault();
     setSavedMessage(null);
     window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
-    setSavedMessage(
-      "Preferensi scan disimpan di browser ini. Sinkronisasi ke server akan menyusul."
-    );
+    setSavedMessage("Preferensi scan berhasil disimpan di browser ini.");
   }
 
   async function handleLogout() {
     try {
       await apiRequest("/auth/logout", { method: "POST" });
     } catch {
-      // Tetap hapus token lokal meskipun request logout gagal
+      // Tetap hapus token lokal
     } finally {
       clearToken();
       await router.push("/login");
@@ -96,119 +93,126 @@ export default function SettingsPage() {
       <div className="max-w-3xl space-y-5">
         <div>
           <h2 className="text-lg font-semibold text-white">Settings</h2>
-          <p className="text-xs text-neutral-400 mt-1">
-            Kelola informasi akun dan konfigurasi scan default untuk Argus Free.
+          <p className="text-xs text-zinc-400 mt-1">
+            Kelola informasi akun dan konfigurasi scan default Argus Free.
           </p>
         </div>
 
         {error && (
-          <div className="rounded-md border border-red-900/70 bg-red-950/40 px-4 py-2.5 text-xs text-red-300">
+          <div className="rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3 text-xs text-zinc-200">
             {error}
           </div>
         )}
 
         {savedMessage && (
-          <div className="rounded-md border border-emerald-900/70 bg-emerald-950/40 px-4 py-2.5 text-xs text-emerald-300">
+          <div className="rounded-xl border border-white bg-zinc-900 px-4 py-3 text-xs text-white">
             {savedMessage}
           </div>
         )}
 
         {/* Profil Akun */}
-        <section className="rounded-lg border border-neutral-800 bg-[#0a0a0a] p-5 sm:p-6">
-          <h3 className="text-sm font-medium text-white mb-4">Akun</h3>
+        <section className="rounded-2xl border border-zinc-800 bg-zinc-950 p-6">
+          <div className="flex items-center gap-2 mb-4">
+            <UserIcon className="h-4 w-4 text-zinc-400" strokeWidth={1.5} />
+            <h3 className="text-sm font-medium text-white">Akun</h3>
+          </div>
           {loading ? (
-            <p className="text-xs text-neutral-500">Memuat informasi akun...</p>
+            <p className="text-xs text-zinc-500">Memuat informasi akun...</p>
           ) : user ? (
             <div className="space-y-3 text-xs">
-              <div className="flex flex-col sm:flex-row sm:justify-between border-b border-neutral-800/70 pb-2.5">
-                <span className="text-neutral-500">Nama</span>
-                <span className="font-medium text-neutral-100">{user.name}</span>
+              <div className="flex flex-col sm:flex-row sm:justify-between border-b border-zinc-800/80 pb-2.5">
+                <span className="text-zinc-400">Nama</span>
+                <span className="font-medium text-white">{user.name}</span>
               </div>
-              <div className="flex flex-col sm:flex-row sm:justify-between border-b border-neutral-800/70 pb-2.5">
-                <span className="text-neutral-500">Email</span>
-                <span className="font-medium text-neutral-100">
-                  {user.email}
-                </span>
+              <div className="flex flex-col sm:flex-row sm:justify-between border-b border-zinc-800/80 pb-2.5">
+                <span className="text-zinc-400">Email</span>
+                <span className="font-medium text-white">{user.email}</span>
               </div>
               <div className="flex flex-col sm:flex-row sm:justify-between">
-                <span className="text-neutral-500">Paket</span>
-                <span className="font-medium text-neutral-100">
-                  Argus Free Edition
+                <span className="text-zinc-400">Paket</span>
+                <span className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-black self-start">
+                  Argus Free
                 </span>
               </div>
             </div>
           ) : (
-            <p className="text-xs text-neutral-500">
-              Data akun belum tersedia.
-            </p>
+            <p className="text-xs text-zinc-500">Data akun belum tersedia.</p>
           )}
         </section>
 
         {/* Preferensi Scan */}
-        <section className="rounded-lg border border-neutral-800 bg-[#0a0a0a] p-5 sm:p-6">
-          <h3 className="text-sm font-medium text-white mb-1">
-            Konfigurasi Scan Default
-          </h3>
-          <p className="text-xs text-neutral-500 mb-4">
-            Pilih scanner default dan batas ukuran upload ZIP yang disukai.
+        <section className="rounded-2xl border border-zinc-800 bg-zinc-950 p-6">
+          <div className="flex items-center gap-2 mb-1">
+            <ShieldCheck className="h-4 w-4 text-zinc-400" strokeWidth={1.5} />
+            <h3 className="text-sm font-medium text-white">
+              Konfigurasi Scan Default
+            </h3>
+          </div>
+          <p className="text-xs text-zinc-500 mb-5">
+            Pilih scanner default dan batas ukuran arsip ZIP.
           </p>
 
           <form onSubmit={handleSavePrefs} className="space-y-4">
-            <label className="flex items-center justify-between gap-3 text-xs cursor-pointer">
-              <div>
-                <p className="font-medium text-neutral-100">Semgrep</p>
-                <p className="text-neutral-500 mt-0.5">
-                  Analisis kode statis &amp; pola keamanan.
-                </p>
-              </div>
-              <input
-                type="checkbox"
-                checked={prefs.enableSemgrep}
-                onChange={(e) =>
-                  setPrefs((p) => ({ ...p, enableSemgrep: e.target.checked }))
-                }
-                className="h-4 w-4 rounded border-neutral-700 bg-black accent-white"
-              />
-            </label>
+            {[
+              {
+                key: "enableSemgrep" as const,
+                title: "Semgrep",
+                desc: "Analisis kode statis & pola keamanan.",
+              },
+              {
+                key: "enableGitleaks" as const,
+                title: "Gitleaks",
+                desc: "Deteksi API key, token, dan kredensial sensitif.",
+              },
+              {
+                key: "enableOsv" as const,
+                title: "OSV-Scanner",
+                desc: "Pemindaian kerentanan pada dependensi proyek.",
+              },
+            ].map((item) => {
+              const checked = prefs[item.key];
+              return (
+                <div
+                  key={item.key}
+                  className="flex items-center justify-between gap-4 border-b border-zinc-800/80 pb-3.5 last:border-b-0"
+                >
+                  <div>
+                    <p className="text-xs font-medium text-white">
+                      {item.title}
+                    </p>
+                    <p className="text-[11px] text-zinc-500 mt-0.5">
+                      {item.desc}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={checked}
+                    onClick={() =>
+                      setPrefs((p) => ({ ...p, [item.key]: !p[item.key] }))
+                    }
+                    className={`relative h-5 w-9 shrink-0 rounded-full border transition ${
+                      checked
+                        ? "border-white bg-white"
+                        : "border-zinc-700 bg-zinc-900"
+                    }`}
+                  >
+                    <span
+                      className={`block h-3.5 w-3.5 rounded-full transition-transform ${
+                        checked
+                          ? "translate-x-4 bg-black"
+                          : "translate-x-0.5 bg-zinc-500"
+                      }`}
+                    />
+                  </button>
+                </div>
+              );
+            })}
 
-            <label className="flex items-center justify-between gap-3 text-xs cursor-pointer">
-              <div>
-                <p className="font-medium text-neutral-100">Gitleaks</p>
-                <p className="text-neutral-500 mt-0.5">
-                  Deteksi API key, token, dan kredensial sensitif.
-                </p>
-              </div>
-              <input
-                type="checkbox"
-                checked={prefs.enableGitleaks}
-                onChange={(e) =>
-                  setPrefs((p) => ({ ...p, enableGitleaks: e.target.checked }))
-                }
-                className="h-4 w-4 rounded border-neutral-700 bg-black accent-white"
-              />
-            </label>
-
-            <label className="flex items-center justify-between gap-3 text-xs cursor-pointer">
-              <div>
-                <p className="font-medium text-neutral-100">OSV-Scanner</p>
-                <p className="text-neutral-500 mt-0.5">
-                  Pemindaian kerentanan pada dependensi proyek.
-                </p>
-              </div>
-              <input
-                type="checkbox"
-                checked={prefs.enableOsv}
-                onChange={(e) =>
-                  setPrefs((p) => ({ ...p, enableOsv: e.target.checked }))
-                }
-                className="h-4 w-4 rounded border-neutral-700 bg-black accent-white"
-              />
-            </label>
-
-            <div className="pt-3 border-t border-neutral-800/70">
+            <div className="pt-2 border-t border-zinc-800/80">
               <label
                 htmlFor="maxSize"
-                className="block text-xs font-medium text-neutral-100 mb-1.5"
+                className="block text-xs font-medium text-white mb-2"
               >
                 Batas ukuran ZIP (MB)
               </label>
@@ -227,14 +231,14 @@ export default function SettingsPage() {
                     ),
                   }))
                 }
-                className="w-28 h-9 rounded-md border border-neutral-800 bg-black px-3 text-xs text-neutral-100 tabular-nums focus:border-neutral-600 focus:outline-none"
+                className="w-28 h-9 rounded-full border border-zinc-800 bg-black px-4 text-xs text-white tabular-nums focus:border-zinc-500 focus:outline-none transition"
               />
             </div>
 
-            <div className="pt-1">
+            <div className="pt-2">
               <button
                 type="submit"
-                className="h-9 rounded-md bg-white px-4 text-xs font-medium text-black hover:bg-neutral-200 transition"
+                className="h-9 rounded-full bg-white px-5 text-xs font-medium text-black hover:bg-zinc-200 transition"
               >
                 Simpan Preferensi
               </button>
@@ -243,19 +247,20 @@ export default function SettingsPage() {
         </section>
 
         {/* Sesi */}
-        <section className="rounded-lg border border-neutral-800 bg-[#0a0a0a] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <section className="rounded-2xl border border-zinc-800 bg-zinc-950 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h3 className="text-sm font-medium text-white">Keluar dari Sesi</h3>
-            <p className="text-xs text-neutral-500 mt-0.5">
+            <p className="text-xs text-zinc-500 mt-0.5">
               Hapus sesi login saat ini dari browser.
             </p>
           </div>
           <button
             type="button"
             onClick={handleLogout}
-            className="h-9 rounded-md border border-neutral-800 bg-black px-4 text-xs font-medium text-neutral-200 hover:border-neutral-600 hover:text-white transition shrink-0"
+            className="h-9 inline-flex items-center justify-center gap-1.5 rounded-full border border-zinc-700 bg-black px-5 text-xs font-medium text-zinc-200 hover:border-zinc-400 hover:text-white transition shrink-0"
           >
-            Sign out
+            <LogOut className="h-3.5 w-3.5" strokeWidth={1.5} />
+            <span>Sign out</span>
           </button>
         </section>
       </div>

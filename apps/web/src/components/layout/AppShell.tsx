@@ -1,415 +1,429 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
-import { apiRequest } from "@/lib/api";
-import { clearToken, getToken } from "@/lib/auth";
+import {
+  ArrowRight,
+  Check,
+  Plus,
+  RefreshCw,
+  ScanLine,
+  Search,
+} from "lucide-react";
+import { apiRequest, ApiError } from "@/lib/api";
+import { getToken } from "@/lib/auth";
+import AppShell from "@/components/layout/AppShell";
+import Modal from "@/components/ui/Modal";
 
-interface ProjectOption {
+interface ProjectItem {
   id: string;
   name: string;
   status?: string;
 }
 
-interface AppShellProps {
-  title: string;
-  children: ReactNode;
-  userEmail?: string;
-  action?: ReactNode;
+interface ScanItem {
+  id: string;
+  project_id: string;
+  status: string;
+  duration_ms: number | null;
+  error_message: string | null;
+  created_at: string;
 }
 
-const ACTIVE_PROJECT_KEY = "argus_active_project_id";
+interface ScanWithProject extends ScanItem {
+  project_name: string;
+}
 
-const NAV_ITEMS = [
-  {
-    label: "Dashboard",
-    href: "/dashboard",
-    icon: (
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-        <rect x="2" y="2" width="5" height="5" rx="1" />
-        <rect x="9" y="2" width="5" height="5" rx="1" />
-        <rect x="2" y="9" width="5" height="5" rx="1" />
-        <rect x="9" y="9" width="5" height="5" rx="1" />
-      </svg>
-    ),
-  },
-  {
-    label: "Projects",
-    href: "/projects",
-    icon: (
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-        <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.2 1.5h5.2A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z" />
-      </svg>
-    ),
-  },
-  {
-    label: "Scans",
-    href: "/scans",
-    icon: (
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-        <path d="M2.5 5V3.5A1 1 0 0 1 3.5 2.5H5M11 2.5h1.5a1 1 0 0 1 1 1V5M13.5 11v1.5a1 1 0 0 1-1 1H11M5 13.5H3.5a1 1 0 0 1-1-1V11" />
-        <path d="M2 8h12" />
-      </svg>
-    ),
-  },
-  {
-    label: "Findings",
-    href: "/findings",
-    icon: (
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-        <path d="M8 2.2 13.8 12.5a.8.8 0 0 1-.7 1.2H2.9a.8.8 0 0 1-.7-1.2L8 2.2Z" />
-        <path d="M8 6.2v3M8 11.2h.01" />
-      </svg>
-    ),
-  },
-  {
-    label: "Reports",
-    href: "/reports",
-    icon: (
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-        <path d="M4 2.5h5.5L12.5 5.5v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z" />
-        <path d="M9.5 2.5V6H13M5.5 9h5M5.5 11.5h3.5" />
-      </svg>
-    ),
-  },
-  {
-    label: "Settings",
-    href: "/settings",
-    icon: (
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-        <circle cx="8" cy="8" r="2.2" />
-        <path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" />
-      </svg>
-    ),
-  },
-];
+const STATUS_FILTERS = [
+  { key: "all", label: "Semua" },
+  { key: "completed", label: "Completed" },
+  { key: "running", label: "Running" },
+  { key: "queued", label: "Queued" },
+  { key: "failed", label: "Failed" },
+] as const;
 
-export default function AppShell({
-  title,
-  children,
-  userEmail,
-  action,
-}: AppShellProps) {
+function getStatusPill(status: string) {
+  const s = status.toLowerCase();
+  if (s === "completed") {
+    return "bg-white text-black border border-white font-semibold";
+  }
+  if (s === "running") {
+    return "bg-zinc-900 text-zinc-100 border border-zinc-500 font-medium";
+  }
+  return "bg-black text-zinc-400 border border-zinc-800";
+}
+
+function formatDuration(ms?: number | null) {
+  if (!ms || ms <= 0) return "-";
+  if (ms < 1000) return `${ms} ms`;
+  return `${(ms / 1000).toFixed(1)} s`;
+}
+
+export default function ScansPage() {
   const router = useRouter();
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const switcherRef = useRef<HTMLDivElement>(null);
-
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
+  const [scans, setScans] = useState<ScanWithProject[]>([]);
+  const [statusFilter, setStatusFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  // Project switcher state
-  const [projects, setProjects] = useState<ProjectOption[]>([]);
+  // Popup pilih proyek untuk New Scan
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [projectSearch, setProjectSearch] = useState("");
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
-  const [switcherOpen, setSwitcherOpen] = useState(false);
-  const [projectFilter, setProjectFilter] = useState("");
 
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      const target = e.target as HTMLElement | null;
-      const isInput =
-        target?.tagName === "INPUT" ||
-        target?.tagName === "TEXTAREA" ||
-        target?.tagName === "SELECT" ||
-        target?.isContentEditable;
+  async function loadAllScans() {
+    setLoading(true);
+    setError(null);
+    try {
+      const projData = await apiRequest<{ projects: ProjectItem[] }>(
+        "/projects"
+      );
+      const allProjects = projData.projects ?? [];
+      setProjects(allProjects);
 
-      if (!isInput && e.key.toLowerCase() === "f") {
-        e.preventDefault();
-        searchInputRef.current?.focus();
-      } else if (e.key === "Escape") {
-        setSwitcherOpen(false);
-        setMobileOpen(false);
-      }
-    }
+      const perProject = await Promise.all(
+        allProjects.map(async (project) => {
+          try {
+            const scanData = await apiRequest<{ scans: ScanItem[] }>(
+              `/projects/${project.id}/scans`
+            );
+            return (scanData.scans ?? []).map((scan) => ({
+              ...scan,
+              project_name: project.name,
+            }));
+          } catch {
+            return [];
+          }
+        })
+      );
 
-    function onClickOutside(e: MouseEvent) {
-      if (
-        switcherRef.current &&
-        !switcherRef.current.contains(e.target as Node)
-      ) {
-        setSwitcherOpen(false);
-      }
-    }
-
-    window.addEventListener("keydown", onKeyDown);
-    document.addEventListener("mousedown", onClickOutside);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("mousedown", onClickOutside);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!getToken()) return;
-    let active = true;
-    (async () => {
-      try {
-        const data = await apiRequest<{ projects: ProjectOption[] }>(
-          "/projects"
+      const merged = perProject
+        .flat()
+        .sort(
+          (a, b) =>
+            new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
         );
-        if (!active) return;
-        const list = data.projects ?? [];
-        setProjects(list);
 
-        const routeId =
-          typeof router.query.id === "string"
-            ? router.query.id
-            : typeof router.query.project_id === "string"
-              ? router.query.project_id
-              : "";
-
-        const saved =
-          typeof window !== "undefined"
-            ? window.localStorage.getItem(ACTIVE_PROJECT_KEY) ?? ""
-            : "";
-
-        if (routeId && list.some((p) => p.id === routeId)) {
-          setSelectedProjectId(routeId);
-          window.localStorage.setItem(ACTIVE_PROJECT_KEY, routeId);
-        } else if (saved && list.some((p) => p.id === saved)) {
-          setSelectedProjectId(saved);
-        } else if (list.length > 0) {
-          setSelectedProjectId(list[0].id);
-        }
-      } catch {
-        // Abaikan jika belum login atau endpoint sedang dimuat
+      setScans(merged);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        router.replace("/login");
+        return;
       }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [router.query.id, router.query.project_id]);
-
-  const activeProject = projects.find((p) => p.id === selectedProjectId);
-  const filteredProjects = projects.filter((p) =>
-    p.name.toLowerCase().includes(projectFilter.trim().toLowerCase())
-  );
-
-  const filteredNav = NAV_ITEMS.filter((item) =>
-    item.label.toLowerCase().includes(search.trim().toLowerCase())
-  );
-
-  function isActive(href: string) {
-    if (href === "/dashboard") return router.pathname === "/dashboard";
-    return router.pathname.startsWith(href);
-  }
-
-  function handleSelectProject(project: ProjectOption) {
-    setSelectedProjectId(project.id);
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem(ACTIVE_PROJECT_KEY, project.id);
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Gagal memuat riwayat scan. Pastikan API backend berjalan."
+      );
+    } finally {
+      setLoading(false);
     }
-    setSwitcherOpen(false);
-    setProjectFilter("");
-    router.push(`/projects/${project.id}`);
   }
 
-  function handleLogout() {
-    clearToken();
-    router.push("/login");
+  useEffect(() => {
+    if (!router.isReady) return;
+    if (!getToken()) {
+      router.replace("/login");
+      return;
+    }
+    loadAllScans();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [router.isReady]);
+
+  function openProjectPicker() {
+    setProjectSearch("");
+    setSelectedProjectId((prev) =>
+      prev && projects.some((p) => p.id === prev)
+        ? prev
+        : projects[0]?.id ?? ""
+    );
+    setPickerOpen(true);
   }
+
+  function handleContinueToProject(projectId?: string) {
+    const targetId = projectId || selectedProjectId;
+    if (!targetId) return;
+    setPickerOpen(false);
+    router.push(`/projects/${targetId}`);
+  }
+
+  const filteredScans = scans.filter((scan) => {
+    const matchStatus =
+      statusFilter === "all" || scan.status.toLowerCase() === statusFilter;
+    const q = search.trim().toLowerCase();
+    const matchSearch =
+      !q ||
+      scan.id.toLowerCase().includes(q) ||
+      scan.project_name.toLowerCase().includes(q);
+    return matchStatus && matchSearch;
+  });
+
+  const filteredProjects = projects.filter((p) =>
+    p.name.toLowerCase().includes(projectSearch.trim().toLowerCase())
+  );
 
   return (
-    <div className="min-h-screen bg-black text-neutral-100 flex selection:bg-white selection:text-black">
-      {mobileOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/70 md:hidden"
-          onClick={() => setMobileOpen(false)}
-        />
-      )}
-
-      {/* Sidebar Kiri */}
-      <aside
-        className={`fixed inset-y-0 left-0 z-50 w-60 bg-black border-r border-neutral-800/80 flex flex-col justify-between transition-transform md:static md:translate-x-0 ${
-          mobileOpen ? "translate-x-0" : "-translate-x-full"
-        }`}
-      >
-        <div className="p-3 space-y-3">
-          <div className="flex items-center justify-between px-2 py-1.5">
-            <Link
-              href="/dashboard"
-              className="flex items-center gap-2 text-sm font-medium text-white"
-            >
-              <img
-                src="/logo.svg"
-                alt="Argus Logo"
-                className="h-5 w-5 object-contain"
-              />
-              <span>Argus</span>
-              <span className="rounded-full border border-neutral-800 bg-neutral-900 px-2 py-0.5 text-[10px] font-medium text-neutral-400">
-                Free
-              </span>
-            </Link>
-            <button
-              type="button"
-              onClick={() => setMobileOpen(false)}
-              className="md:hidden text-neutral-400 hover:text-white text-xs px-1.5 py-0.5 rounded border border-neutral-800"
-              aria-label="Tutup menu"
-            >
-              ✕
-            </button>
+    <AppShell
+      title="Scans"
+      action={
+        <button
+          type="button"
+          onClick={openProjectPicker}
+          className="h-8 inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-medium text-black hover:bg-zinc-200 transition"
+        >
+          <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+          <span>New Scan</span>
+        </button>
+      }
+    >
+      <div className="space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-semibold text-white">Scan History</h2>
+            <p className="text-xs text-zinc-400 mt-1">
+              Pantau status, durasi, dan riwayat analisis sandbox seluruh proyek.
+            </p>
           </div>
-
-          {/* Search menu ("Find F") */}
-          <div className="relative px-1">
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Find..."
-              className="w-full h-8 rounded-md border border-neutral-800 bg-[#0a0a0a] pl-3 pr-7 text-xs text-neutral-200 placeholder:text-neutral-500 focus:border-neutral-600 focus:outline-none transition"
-            />
-            <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-neutral-800 bg-black px-1.5 py-0.2 text-[10px] text-neutral-500 font-mono">
-              F
-            </span>
-          </div>
-
-          {/* Navigasi dengan Icon */}
-          <nav className="space-y-0.5 pt-1">
-            {filteredNav.map((item) => {
-              const active = isActive(item.href);
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  onClick={() => setMobileOpen(false)}
-                  className={`flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[13px] transition ${
-                    active
-                      ? "bg-neutral-900 text-white font-medium"
-                      : "text-neutral-400 hover:bg-neutral-900/60 hover:text-neutral-200"
-                  }`}
-                >
-                  <span className={active ? "text-white" : "text-neutral-500"}>
-                    {item.icon}
-                  </span>
-                  <span>{item.label}</span>
-                </Link>
-              );
-            })}
-          </nav>
-        </div>
-
-        {/* Footer Akun */}
-        <div className="p-3 border-t border-neutral-800/80 space-y-2">
-          {userEmail && (
-            <p className="px-2 text-xs text-neutral-500 truncate">{userEmail}</p>
-          )}
           <button
             type="button"
-            onClick={handleLogout}
-            className="w-full flex items-center justify-between rounded-md border border-neutral-800 bg-[#0a0a0a] px-3 py-1.5 text-xs text-neutral-400 hover:border-neutral-600 hover:text-white transition"
+            onClick={loadAllScans}
+            disabled={loading}
+            className="h-8 inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-950 px-3.5 text-xs text-zinc-300 hover:border-zinc-500 hover:text-white disabled:opacity-50 transition self-start"
           >
-            <span>Sign out</span>
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="w-3.5 h-3.5" aria-hidden="true">
-              <path d="M6 13.5H3.5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1H6M10.5 11l3-3-3-3M13.5 8h-7" />
-            </svg>
+            <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
+            <span>Refresh</span>
           </button>
         </div>
-      </aside>
 
-      {/* Konten Utama */}
-      <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 h-14 border-b border-neutral-800/80 bg-black/85 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5 min-w-0">
+        {/* Filter & Search */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="inline-flex flex-wrap rounded-full border border-zinc-800 bg-zinc-950 p-1 self-start">
+            {STATUS_FILTERS.map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setStatusFilter(tab.key)}
+                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                  statusFilter === tab.key
+                    ? "bg-white text-black"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Cari proyek atau scan ID..."
+            className="h-8 w-full sm:w-64 rounded-full border border-zinc-800 bg-zinc-950 px-4 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-500 focus:outline-none transition"
+          />
+        </div>
+
+        {error && (
+          <div className="rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3 text-xs text-zinc-200">
+            {error}
+          </div>
+        )}
+
+        {loading ? (
+          <div className="h-48 rounded-2xl border border-zinc-800 bg-zinc-950 animate-pulse" />
+        ) : filteredScans.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-950 p-10 text-center space-y-2">
+            <ScanLine
+              className="h-6 w-6 text-zinc-600 mx-auto"
+              strokeWidth={1.5}
+            />
+            <p className="text-xs text-zinc-500">
+              {statusFilter !== "all"
+                ? "Tidak ada scan dengan status tersebut."
+                : "Belum ada scan yang dijalankan."}
+            </p>
             <button
               type="button"
-              onClick={() => setMobileOpen(true)}
-              className="md:hidden rounded-md border border-neutral-800 bg-[#0a0a0a] px-2 py-1 text-xs text-neutral-300"
-              aria-label="Buka menu"
+              onClick={openProjectPicker}
+              className="inline-block text-xs text-white underline underline-offset-4 hover:text-zinc-300 transition"
             >
-              ☰
+              Pilih proyek untuk menjalankan scan
             </button>
-
-            {/* Project Switcher Dropdown */}
-            <div ref={switcherRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setSwitcherOpen((prev) => !prev)}
-                className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-neutral-300 hover:bg-neutral-900 hover:text-white transition"
-                title="Ganti proyek aktif"
-              >
-                <span className="h-2 w-2 rounded-full bg-white/80 shrink-0" />
-                <span className="max-w-[140px] truncate">
-                  {activeProject ? activeProject.name : "argus"}
-                </span>
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="w-3 h-3 text-neutral-500" aria-hidden="true">
-                  <path d="m5 6.5 3-3 3 3M5 9.5l3 3 3-3" />
-                </svg>
-              </button>
-
-              {switcherOpen && (
-                <div className="absolute left-0 mt-1.5 w-64 rounded-lg border border-neutral-800 bg-[#0a0a0a] shadow-2xl p-2 z-50">
-                  <input
-                    type="text"
-                    value={projectFilter}
-                    onChange={(e) => setProjectFilter(e.target.value)}
-                    placeholder="Cari proyek..."
-                    className="w-full h-8 rounded-md border border-neutral-800 bg-black px-2.5 text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-neutral-600 focus:outline-none mb-1.5"
-                  />
-
-                  <div className="max-h-52 overflow-y-auto space-y-0.5">
-                    {filteredProjects.length === 0 ? (
-                      <p className="px-2.5 py-2 text-[11px] text-neutral-500">
-                        Tidak ada proyek ditemukan.
-                      </p>
-                    ) : (
-                      filteredProjects.map((project) => {
-                        const isSelected = project.id === selectedProjectId;
-                        return (
-                          <button
-                            key={project.id}
-                            type="button"
-                            onClick={() => handleSelectProject(project)}
-                            className={`w-full flex items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs transition ${
-                              isSelected
-                                ? "bg-neutral-900 text-white font-medium"
-                                : "text-neutral-300 hover:bg-neutral-900/60 hover:text-white"
-                            }`}
-                          >
-                            <span className="truncate">{project.name}</span>
-                            {isSelected && (
-                              <span className="text-[10px] text-neutral-400">
-                                Active
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-
-                  <div className="mt-1.5 pt-1.5 border-t border-neutral-800/80">
-                    <Link
-                      href="/projects"
-                      onClick={() => setSwitcherOpen(false)}
-                      className="block rounded-md px-2.5 py-1.5 text-xs text-neutral-400 hover:bg-neutral-900 hover:text-white transition"
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-950 overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-zinc-800 text-[11px] font-medium text-zinc-500 uppercase tracking-wider">
+                    <th className="px-5 py-3">Proyek / Scan ID</th>
+                    <th className="px-5 py-3">Status</th>
+                    <th className="px-5 py-3">Durasi</th>
+                    <th className="px-5 py-3">Waktu</th>
+                    <th className="px-5 py-3 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-800/80 text-xs">
+                  {filteredScans.map((scan) => (
+                    <tr
+                      key={scan.id}
+                      className="hover:bg-zinc-900/50 transition"
                     >
-                      + Kelola / Buat Proyek
-                    </Link>
-                  </div>
-                </div>
-              )}
+                      <td className="px-5 py-3.5">
+                        <Link
+                          href={`/projects/${scan.project_id}`}
+                          className="font-medium text-white hover:underline underline-offset-4"
+                        >
+                          {scan.project_name}
+                        </Link>
+                        <div className="text-[11px] text-zinc-500 font-mono mt-0.5">
+                          {scan.id}
+                        </div>
+                        {scan.error_message && (
+                          <p className="text-[11px] text-zinc-400 mt-1">
+                            {scan.error_message}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <span
+                          className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] uppercase tracking-wider ${getStatusPill(
+                            scan.status
+                          )}`}
+                        >
+                          {scan.status}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3.5 text-zinc-300 tabular-nums">
+                        {formatDuration(scan.duration_ms)}
+                      </td>
+                      <td className="px-5 py-3.5 text-zinc-400 whitespace-nowrap tabular-nums">
+                        {new Date(scan.created_at).toLocaleString("id-ID")}
+                      </td>
+                      <td className="px-5 py-3.5 text-right whitespace-nowrap space-x-2">
+                        <Link
+                          href={`/findings?scan_id=${scan.id}`}
+                          className="h-7 inline-flex items-center rounded-full border border-zinc-800 bg-black px-3 text-[11px] text-zinc-300 hover:border-zinc-500 hover:text-white transition"
+                        >
+                          Findings
+                        </Link>
+                        <Link
+                          href={`/reports?scan_id=${scan.id}`}
+                          className="h-7 inline-flex items-center rounded-full bg-white px-3 text-[11px] font-medium text-black hover:bg-zinc-200 transition"
+                        >
+                          Report
+                        </Link>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
+          </div>
+        )}
+      </div>
 
-            <span className="text-neutral-700">/</span>
-            <h1 className="text-sm font-medium text-white truncate">{title}</h1>
+      {/* Popup Pilih Proyek untuk Scan */}
+      <Modal
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        title="Pilih proyek untuk scan"
+        description="Pilih proyek yang ingin dibuka untuk mengunggah ZIP atau menjalankan analisis keamanan."
+        maxWidthClass="max-w-md"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setPickerOpen(false)}
+              className="h-9 rounded-lg border border-zinc-800 bg-black px-4 text-xs font-medium text-zinc-300 hover:border-zinc-600 hover:text-white transition"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={!selectedProjectId}
+              onClick={() => handleContinueToProject()}
+              className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-white px-4 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-40 transition"
+            >
+              <span>Buka proyek</span>
+              <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} />
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500"
+              strokeWidth={1.5}
+              aria-hidden="true"
+            />
+            <input
+              type="text"
+              autoFocus
+              value={projectSearch}
+              onChange={(e) => setProjectSearch(e.target.value)}
+              placeholder="Cari nama proyek..."
+              className="w-full h-9 rounded-lg border border-zinc-800 bg-black pl-9 pr-3 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-zinc-500 focus:outline-none transition"
+            />
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {action ?? (
-              <Link
-                href="/projects"
-                className="h-8 inline-flex items-center rounded-md bg-white px-3 text-xs font-medium text-black hover:bg-neutral-200 transition"
-              >
-                + New Project
-              </Link>
+          <div className="max-h-72 overflow-y-auto space-y-1 pr-0.5">
+            {filteredProjects.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-zinc-800 bg-black/50 px-4 py-8 text-center space-y-2">
+                <p className="text-xs text-zinc-500">
+                  {projects.length === 0
+                    ? "Belum ada proyek yang dibuat."
+                    : "Tidak ada proyek yang cocok dengan pencarian."}
+                </p>
+                {projects.length === 0 && (
+                  <Link
+                    href="/projects"
+                    onClick={() => setPickerOpen(false)}
+                    className="inline-block text-xs text-white underline underline-offset-4 hover:text-zinc-300"
+                  >
+                    Buka halaman Projects
+                  </Link>
+                )}
+              </div>
+            ) : (
+              filteredProjects.map((project) => {
+                const isSelected = project.id === selectedProjectId;
+                return (
+                  <button
+                    key={project.id}
+                    type="button"
+                    onClick={() => setSelectedProjectId(project.id)}
+                    onDoubleClick={() => handleContinueToProject(project.id)}
+                    className={`w-full flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                      isSelected
+                        ? "border-white bg-zinc-900 text-white"
+                        : "border-zinc-800/80 bg-black text-zinc-300 hover:border-zinc-600 hover:text-white"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium truncate">
+                        {project.name}
+                      </p>
+                      <p className="text-[11px] text-zinc-500 capitalize mt-0.5">
+                        {project.status || "active"}
+                      </p>
+                    </div>
+                    {isSelected && (
+                      <Check
+                        className="h-4 w-4 shrink-0 text-white"
+                        strokeWidth={2}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                );
+              })
             )}
           </div>
-        </header>
-
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto">
-          {children}
-        </main>
-      </div>
-    </div>
+        </div>
+      </Modal>
+    </AppShell>
   );
 }

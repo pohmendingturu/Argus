@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
+import { RefreshCw, ScanLine } from "lucide-react";
 import { apiRequest, ApiError } from "@/lib/api";
 import { getToken } from "@/lib/auth";
+import AppShell from "@/components/layout/AppShell";
 
 interface ProjectItem {
   id: string;
@@ -15,8 +17,6 @@ interface ScanItem {
   status: string;
   duration_ms: number | null;
   error_message: string | null;
-  started_at: string | null;
-  completed_at: string | null;
   created_at: string;
 }
 
@@ -24,17 +24,36 @@ interface ScanWithProject extends ScanItem {
   project_name: string;
 }
 
-const STATUS_STYLE: Record<string, string> = {
-  queued: "border-neutral-300 bg-neutral-100 text-neutral-700",
-  running: "border-amber-300 bg-amber-50 text-amber-800",
-  completed: "border-emerald-300 bg-emerald-50 text-emerald-800",
-  failed: "border-red-300 bg-red-50 text-red-700",
-};
+const STATUS_FILTERS = [
+  { key: "all", label: "Semua" },
+  { key: "completed", label: "Completed" },
+  { key: "running", label: "Running" },
+  { key: "queued", label: "Queued" },
+  { key: "failed", label: "Failed" },
+] as const;
+
+function getStatusPill(status: string) {
+  const s = status.toLowerCase();
+  if (s === "completed") {
+    return "bg-white text-black border border-white font-semibold";
+  }
+  if (s === "running") {
+    return "bg-zinc-900 text-zinc-100 border border-zinc-500 font-medium";
+  }
+  return "bg-black text-zinc-400 border border-zinc-800";
+}
+
+function formatDuration(ms?: number | null) {
+  if (!ms || ms <= 0) return "-";
+  if (ms < 1000) return `${ms} ms`;
+  return `${(ms / 1000).toFixed(1)} s`;
+}
 
 export default function ScansPage() {
   const router = useRouter();
   const [scans, setScans] = useState<ScanWithProject[]>([]);
-  const [statusFilter, setStatusFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -47,12 +66,12 @@ export default function ScansPage() {
       );
 
       const perProject = await Promise.all(
-        projData.projects.map(async (project) => {
+        (projData.projects ?? []).map(async (project) => {
           try {
             const scanData = await apiRequest<{ scans: ScanItem[] }>(
               `/projects/${project.id}/scans`
             );
-            return scanData.scans.map((scan) => ({
+            return (scanData.scans ?? []).map((scan) => ({
               ...scan,
               project_name: project.name,
             }));
@@ -95,138 +114,174 @@ export default function ScansPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router.isReady]);
 
-  const filteredScans = statusFilter
-    ? scans.filter((s) => s.status.toLowerCase() === statusFilter)
-    : scans;
+  const filteredScans = scans.filter((scan) => {
+    const matchStatus =
+      statusFilter === "all" || scan.status.toLowerCase() === statusFilter;
+    const q = search.trim().toLowerCase();
+    const matchSearch =
+      !q ||
+      scan.id.toLowerCase().includes(q) ||
+      scan.project_name.toLowerCase().includes(q);
+    return matchStatus && matchSearch;
+  });
 
   return (
-    <main className="min-h-screen bg-white text-neutral-900 p-4 sm:p-6 md:p-8">
-      <div className="max-w-5xl mx-auto">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+    <AppShell
+      title="Scans"
+      action={
+        <Link
+          href="/projects"
+          className="h-8 inline-flex items-center rounded-full bg-white px-3.5 text-xs font-medium text-black hover:bg-zinc-200 transition"
+        >
+          + New Scan
+        </Link>
+      }
+    >
+      <div className="space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <Link
-              href="/dashboard"
-              className="text-xs text-neutral-500 hover:text-neutral-900 transition"
-            >
-              ← Dashboard
-            </Link>
-            <h1 className="text-2xl font-semibold tracking-tight mt-1">
-              Scan History
-            </h1>
-            <p className="text-sm text-neutral-500 mt-1">
-              Daftar dan riwayat seluruh proses analisis pada proyek milikmu.
+            <h2 className="text-lg font-semibold text-white">Scan History</h2>
+            <p className="text-xs text-zinc-400 mt-1">
+              Pantau status, durasi, dan riwayat analisis sandbox seluruh proyek.
             </p>
           </div>
+          <button
+            type="button"
+            onClick={loadAllScans}
+            disabled={loading}
+            className="h-8 inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-950 px-3.5 text-xs text-zinc-300 hover:border-zinc-500 hover:text-white disabled:opacity-50 transition self-start"
+          >
+            <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
+            <span>Refresh</span>
+          </button>
+        </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <select
-              aria-label="Filter status scan"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="h-10 rounded-full border border-neutral-200 bg-neutral-50 px-4 text-sm text-neutral-800 focus:border-neutral-900 focus:bg-white focus:outline-none transition"
-            >
-              <option value="">Semua Status</option>
-              <option value="queued">Queued</option>
-              <option value="running">Running</option>
-              <option value="completed">Completed</option>
-              <option value="failed">Failed</option>
-            </select>
-            <button
-              type="button"
-              onClick={loadAllScans}
-              disabled={loading}
-              className="h-10 rounded-full bg-neutral-950 px-4 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50 transition"
-            >
-              Refresh
-            </button>
+        {/* Filter & Search */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="inline-flex flex-wrap rounded-full border border-zinc-800 bg-zinc-950 p-1 self-start">
+            {STATUS_FILTERS.map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setStatusFilter(tab.key)}
+                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                  statusFilter === tab.key
+                    ? "bg-white text-black"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
+
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Cari proyek atau scan ID..."
+            className="h-8 w-full sm:w-64 rounded-full border border-zinc-800 bg-zinc-950 px-4 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-500 focus:outline-none transition"
+          />
         </div>
 
         {error && (
-          <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div className="rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3 text-xs text-zinc-200">
             {error}
           </div>
         )}
 
         {loading ? (
-          <p className="text-sm text-neutral-500">Memuat riwayat scan...</p>
+          <div className="h-48 rounded-2xl border border-zinc-800 bg-zinc-950 animate-pulse" />
         ) : filteredScans.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-neutral-300 bg-neutral-50 p-10 text-center">
-            <p className="text-sm text-neutral-600">
-              {statusFilter
+          <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-950 p-10 text-center space-y-2">
+            <ScanLine
+              className="h-6 w-6 text-zinc-600 mx-auto"
+              strokeWidth={1.5}
+            />
+            <p className="text-xs text-zinc-500">
+              {statusFilter !== "all"
                 ? "Tidak ada scan dengan status tersebut."
                 : "Belum ada scan yang dijalankan."}
             </p>
             <Link
               href="/projects"
-              className="inline-flex items-center justify-center mt-4 h-10 rounded-full bg-neutral-950 px-5 text-sm font-medium text-white hover:bg-neutral-800 transition"
+              className="inline-block text-xs text-white underline underline-offset-4 hover:text-zinc-300"
             >
-              Buka Projects
+              Pilih proyek untuk menjalankan scan
             </Link>
           </div>
         ) : (
-          <div className="space-y-3">
-            {filteredScans.map((scan) => {
-              const badgeClass =
-                STATUS_STYLE[scan.status.toLowerCase()] ?? STATUS_STYLE.queued;
-
-              return (
-                <div
-                  key={scan.id}
-                  className="rounded-2xl border border-neutral-200 bg-white p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 mb-1">
-                      <Link
-                        href={`/projects/${scan.project_id}`}
-                        className="font-semibold text-neutral-900 hover:underline underline-offset-4 truncate"
-                      >
-                        {scan.project_name}
-                      </Link>
-                      <span
-                        className={`rounded-full border px-2.5 py-0.5 text-xs font-medium capitalize ${badgeClass}`}
-                      >
-                        {scan.status}
-                      </span>
-                    </div>
-
-                    <p className="text-xs text-neutral-500 tabular-nums break-all">
-                      Scan ID: {scan.id}
-                    </p>
-                    <p className="text-xs text-neutral-500 mt-1 tabular-nums">
-                      Dibuat:{" "}
-                      {new Date(scan.created_at).toLocaleString("id-ID")}
-                      {scan.duration_ms !== null
-                        ? ` · Durasi: ${scan.duration_ms} ms`
-                        : ""}
-                    </p>
-                    {scan.error_message && (
-                      <p className="text-xs text-red-600 mt-1">
-                        {scan.error_message}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <Link
-                      href={`/findings?scan_id=${scan.id}`}
-                      className="h-9 inline-flex items-center rounded-full border border-neutral-200 px-4 text-xs font-medium text-neutral-800 hover:bg-neutral-50 transition"
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-950 overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-zinc-800 text-[11px] font-medium text-zinc-500 uppercase tracking-wider">
+                    <th className="px-5 py-3">Proyek / Scan ID</th>
+                    <th className="px-5 py-3">Status</th>
+                    <th className="px-5 py-3">Durasi</th>
+                    <th className="px-5 py-3">Waktu</th>
+                    <th className="px-5 py-3 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-800/80 text-xs">
+                  {filteredScans.map((scan) => (
+                    <tr
+                      key={scan.id}
+                      className="hover:bg-zinc-900/50 transition"
                     >
-                      Findings
-                    </Link>
-                    <Link
-                      href={`/reports?scan_id=${scan.id}`}
-                      className="h-9 inline-flex items-center rounded-full bg-neutral-950 px-4 text-xs font-medium text-white hover:bg-neutral-800 transition"
-                    >
-                      Report
-                    </Link>
-                  </div>
-                </div>
-              );
-            })}
+                      <td className="px-5 py-3.5">
+                        <Link
+                          href={`/projects/${scan.project_id}`}
+                          className="font-medium text-white hover:underline underline-offset-4"
+                        >
+                          {scan.project_name}
+                        </Link>
+                        <div className="text-[11px] text-zinc-500 font-mono mt-0.5">
+                          {scan.id}
+                        </div>
+                        {scan.error_message && (
+                          <p className="text-[11px] text-zinc-400 mt-1">
+                            {scan.error_message}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <span
+                          className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] uppercase tracking-wider ${getStatusPill(
+                            scan.status
+                          )}`}
+                        >
+                          {scan.status}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3.5 text-zinc-300 tabular-nums">
+                        {formatDuration(scan.duration_ms)}
+                      </td>
+                      <td className="px-5 py-3.5 text-zinc-400 whitespace-nowrap tabular-nums">
+                        {new Date(scan.created_at).toLocaleString("id-ID")}
+                      </td>
+                      <td className="px-5 py-3.5 text-right whitespace-nowrap space-x-2">
+                        <Link
+                          href={`/findings?scan_id=${scan.id}`}
+                          className="h-7 inline-flex items-center rounded-full border border-zinc-800 bg-black px-3 text-[11px] text-zinc-300 hover:border-zinc-500 hover:text-white transition"
+                        >
+                          Findings
+                        </Link>
+                        <Link
+                          href={`/reports?scan_id=${scan.id}`}
+                          className="h-7 inline-flex items-center rounded-full bg-white px-3 text-[11px] font-medium text-black hover:bg-zinc-200 transition"
+                        >
+                          Report
+                        </Link>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </div>
-    </main>
+    </AppShell>
   );
 }

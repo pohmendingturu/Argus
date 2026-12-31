@@ -1,73 +1,52 @@
-import { FormEvent, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
+import { Archive, ArrowUpRight, FolderKanban, Trash2 } from "lucide-react";
 import { apiRequest, ApiError } from "@/lib/api";
 import { getToken } from "@/lib/auth";
+import AppShell from "@/components/layout/AppShell";
+import Modal from "@/components/ui/Modal";
 
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000/api/v1";
-
-interface ReportPayload {
-  scan: {
-    scan_id: string;
-    project_id: string;
-    project_name: string;
-    status: string;
-    duration_ms: number | null;
-    started_at: string | null;
-    completed_at: string | null;
-    created_at: string;
-  };
-  tools: {
-    tool_name: string;
-    tool_version: string | null;
-    ruleset_version: string | null;
-    status: string;
-  }[];
-  summary: {
-    total_findings: number;
-    critical_count: number;
-    high_count: number;
-    medium_count: number;
-    low_count: number;
-  };
-  by_category: {
-    category: string;
-    count: number;
-  }[];
+interface ProjectItem {
+  id: string;
+  name: string;
+  status: string;
+  last_scan_at: string | null;
+  created_at: string;
 }
 
-export default function ReportsPage() {
-  const router = useRouter();
-  const scanIdParam =
-    typeof router.query.scan_id === "string" ? router.query.scan_id : "";
+const STATUS_TABS = [
+  { key: "all", label: "Semua" },
+  { key: "active", label: "Active" },
+  { key: "archived", label: "Archived" },
+] as const;
 
-  const [scanIdInput, setScanIdInput] = useState("");
-  const [report, setReport] = useState<ReportPayload | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [exporting, setExporting] = useState(false);
+export default function ProjectsPage() {
+  const router = useRouter();
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
+  const [filter, setFilter] = useState<string>("all");
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  async function loadReport(targetScanId: string) {
-    if (!targetScanId.trim()) {
-      setReport(null);
-      return;
-    }
+  // Popup konfirmasi hapus (type-to-confirm)
+  const [deleteTarget, setDeleteTarget] = useState<ProjectItem | null>(null);
+  const [confirmText, setConfirmText] = useState("");
+  const [deleting, setDeleting] = useState(false);
 
+  async function loadProjects() {
     setLoading(true);
     setError(null);
     try {
-      const data = await apiRequest<{ report: ReportPayload }>(
-        `/scans/${encodeURIComponent(targetScanId.trim())}/report`
-      );
-      setReport(data.report);
+      const data = await apiRequest<{ projects: ProjectItem[] }>("/projects");
+      setProjects(data.projects ?? []);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         router.replace("/login");
         return;
       }
-      setError(err instanceof ApiError ? err.message : "Gagal memuat laporan.");
-      setReport(null);
+      setError(
+        err instanceof ApiError ? err.message : "Gagal memuat daftar proyek."
+      );
     } finally {
       setLoading(false);
     }
@@ -79,240 +58,258 @@ export default function ReportsPage() {
       router.replace("/login");
       return;
     }
-    if (scanIdParam) {
-      setScanIdInput(scanIdParam);
-      loadReport(scanIdParam);
-    }
+    loadProjects();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router.isReady, scanIdParam]);
+  }, [router.isReady]);
 
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    if (!scanIdInput.trim()) {
-      setError("Masukkan Scan ID terlebih dahulu.");
-      return;
-    }
-    router.replace(
-      { pathname: "/reports", query: { scan_id: scanIdInput.trim() } },
-      undefined,
-      { shallow: true }
-    );
-    loadReport(scanIdInput);
-  }
-
-  async function handleExportJson() {
-    if (!report) return;
-    setExporting(true);
-    setError(null);
+  async function handleToggleArchive(project: ProjectItem) {
+    const nextStatus = project.status === "archived" ? "active" : "archived";
     try {
-      const token = getToken();
-      const response = await fetch(
-        `${API_BASE_URL}/scans/${encodeURIComponent(
-          report.scan.scan_id
-        )}/report/export?format=json`,
-        {
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        }
-      );
-
-      if (!response.ok) {
-        throw new Error(`Gagal mengekspor laporan (${response.status})`);
-      }
-
-      const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `argus-report-${report.scan.scan_id}.json`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(url);
+      await apiRequest(`/projects/${project.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      await loadProjects();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Gagal mengekspor laporan JSON."
+        err instanceof ApiError
+          ? err.message
+          : "Gagal memperbarui status proyek."
       );
-    } finally {
-      setExporting(false);
     }
   }
 
-  function handleExportPdf() {
-    if (!report) return;
-    window.print();
+  function openDeleteModal(project: ProjectItem) {
+    setConfirmText("");
+    setDeleteTarget(project);
   }
 
+  async function handleConfirmDelete() {
+    if (!deleteTarget || confirmText.trim() !== deleteTarget.name) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await apiRequest(`/projects/${deleteTarget.id}`, { method: "DELETE" });
+      setDeleteTarget(null);
+      setConfirmText("");
+      await loadProjects();
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Gagal menghapus proyek."
+      );
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  const filtered = projects.filter((p) => {
+    if (filter === "all") return true;
+    return p.status.toLowerCase() === filter;
+  });
+
+  const canConfirmDelete =
+    Boolean(deleteTarget) && confirmText.trim() === deleteTarget?.name;
+
   return (
-    <main className="min-h-screen bg-zinc-950 text-zinc-100 p-6 md:p-8 max-w-5xl mx-auto print:bg-white print:text-black print:p-0">
-      <div className="mb-6 print:mb-4">
-        <Link
-          href="/dashboard"
-          className="text-xs text-zinc-400 hover:text-zinc-200 print:hidden"
-        >
-          ← Dashboard
-        </Link>
-        <h1 className="text-xl font-semibold mt-1">Scan Reports</h1>
-        <p className="text-sm text-zinc-400 mt-1 print:text-zinc-600">
-          Ringkasan hasil analisis proyek, versi scanner, dan ekspor laporan JSON / PDF.
-        </p>
-      </div>
-
-      <form
-        onSubmit={handleSubmit}
-        className="mb-6 rounded-lg border border-zinc-800 bg-zinc-900/50 p-4 flex flex-col sm:flex-row gap-3 print:hidden"
-      >
-        <input
-          type="text"
-          placeholder="Masukkan Scan ID (UUID)"
-          value={scanIdInput}
-          onChange={(e) => setScanIdInput(e.target.value)}
-          className="flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-emerald-500 focus:outline-none"
-        />
-        <button
-          type="submit"
-          disabled={loading}
-          className="rounded-md bg-emerald-500 px-4 py-2 text-sm font-medium text-zinc-950 hover:bg-emerald-400 disabled:opacity-50 transition"
-        >
-          {loading ? "Memuat..." : "Muat Laporan"}
-        </button>
-      </form>
-
-      {error && (
-        <div className="mb-4 rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-sm text-red-300 print:hidden">
-          {error}
+    <AppShell title="Projects">
+      <div className="space-y-5">
+        <div>
+          <h2 className="text-lg font-semibold text-white">Projects</h2>
+          <p className="text-xs text-zinc-400 mt-1">
+            Kelola proyek, unggah arsip ZIP, dan jalankan analisis keamanan.
+            Klik <span className="text-white">New Project</span> di header atas
+            untuk membuat proyek baru.
+          </p>
         </div>
-      )}
 
-      {!report && !loading && (
-        <div className="rounded-lg border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-400 print:hidden">
-          Masukkan Scan ID untuk melihat ringkasan laporan analisis.
-        </div>
-      )}
-
-      {report && (
-        <div className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-lg border border-zinc-800 bg-zinc-900/50 p-5 print:border-zinc-300 print:bg-white">
-            <div>
-              <h2 className="text-lg font-semibold text-zinc-100 print:text-black">
-                {report.scan.project_name}
-              </h2>
-              <p className="text-xs text-zinc-400 mt-1 tabular-nums print:text-zinc-600">
-                Scan ID: {report.scan.scan_id} · Status:{" "}
-                <span className="capitalize text-zinc-200 print:text-black">
-                  {report.scan.status}
-                </span>
-                {report.scan.duration_ms !== null
-                  ? ` · Durasi: ${report.scan.duration_ms} ms`
-                  : ""}
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 shrink-0 print:hidden">
-              <Link
-                href={`/findings?scan_id=${report.scan.scan_id}`}
-                className="rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:bg-zinc-800 transition"
-              >
-                Lihat Findings
-              </Link>
+        <div className="flex items-center justify-between gap-3">
+          <div className="inline-flex rounded-full border border-zinc-800 bg-zinc-950 p-1">
+            {STATUS_TABS.map((tab) => (
               <button
+                key={tab.key}
                 type="button"
-                onClick={handleExportPdf}
-                className="rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:bg-zinc-800 transition"
+                onClick={() => setFilter(tab.key)}
+                className={`rounded-full px-3.5 py-1 text-xs font-medium transition ${
+                  filter === tab.key
+                    ? "bg-white text-black"
+                    : "text-zinc-400 hover:text-white"
+                }`}
               >
-                Export PDF
+                {tab.label}
               </button>
-              <button
-                type="button"
-                disabled={exporting}
-                onClick={handleExportJson}
-                className="rounded-md bg-emerald-500 px-3 py-1.5 text-sm font-medium text-zinc-950 hover:bg-emerald-400 disabled:opacity-50 transition"
-              >
-                {exporting ? "Mengekspor..." : "Export JSON"}
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-            {[
-              { label: "Total", value: report.summary.total_findings },
-              { label: "Critical", value: report.summary.critical_count },
-              { label: "High", value: report.summary.high_count },
-              { label: "Medium", value: report.summary.medium_count },
-              { label: "Low", value: report.summary.low_count },
-            ].map((item) => (
-              <div
-                key={item.label}
-                className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4 print:border-zinc-300 print:bg-white"
-              >
-                <p className="text-xs text-zinc-400 print:text-zinc-600">{item.label}</p>
-                <p className="text-2xl font-semibold text-zinc-100 mt-1 tabular-nums print:text-black">
-                  {item.value}
-                </p>
-              </div>
             ))}
           </div>
+          <span className="text-xs text-zinc-500 tabular-nums">
+            {filtered.length} proyek
+          </span>
+        </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <section className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-5 print:border-zinc-300 print:bg-white">
-              <h3 className="text-sm font-medium text-zinc-200 mb-3 print:text-black">
-                Temuan per Kategori
-              </h3>
-              {report.by_category.length === 0 ? (
-                <p className="text-sm text-zinc-400 print:text-zinc-600">Belum ada temuan.</p>
-              ) : (
-                <ul className="space-y-2 text-sm">
-                  {report.by_category.map((row) => (
-                    <li
-                      key={row.category}
-                      className="flex items-center justify-between border-b border-zinc-800/70 pb-1.5 last:border-b-0 print:border-zinc-300"
-                    >
-                      <span className="capitalize text-zinc-300 print:text-black">
-                        {row.category}
-                      </span>
-                      <span className="font-medium text-zinc-100 tabular-nums print:text-black">
-                        {row.count}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
+        {error && (
+          <div className="rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3 text-xs text-zinc-200">
+            {error}
+          </div>
+        )}
 
-            <section className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-5 print:border-zinc-300 print:bg-white">
-              <h3 className="text-sm font-medium text-zinc-200 mb-3 print:text-black">
-                Scanner &amp; Versi Aturan
-              </h3>
-              {report.tools.length === 0 ? (
-                <p className="text-sm text-zinc-400 print:text-zinc-600">
-                  Belum ada metadata scanner yang tercatat.
-                </p>
-              ) : (
-                <ul className="space-y-2 text-sm">
-                  {report.tools.map((tool) => (
-                    <li
-                      key={tool.tool_name}
-                      className="flex items-center justify-between border-b border-zinc-800/70 pb-1.5 last:border-b-0 print:border-zinc-300"
-                    >
-                      <div>
-                        <p className="text-zinc-200 font-medium print:text-black">
-                          {tool.tool_name}
-                        </p>
-                        <p className="text-xs text-zinc-500 print:text-zinc-600">
-                          Version: {tool.tool_version ?? "-"} · Ruleset:{" "}
-                          {tool.ruleset_version ?? "-"}
-                        </p>
-                      </div>
-                      <span className="text-xs capitalize text-zinc-400 print:text-zinc-600">
-                        {tool.status}
+        {loading ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <div
+                key={i}
+                className="h-36 rounded-2xl border border-zinc-800 bg-zinc-950 animate-pulse"
+              />
+            ))}
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-950 p-10 text-center">
+            <FolderKanban
+              className="h-6 w-6 text-zinc-600 mx-auto mb-2"
+              strokeWidth={1.5}
+            />
+            <p className="text-xs text-zinc-500">
+              Belum ada proyek pada filter ini.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {filtered.map((project) => {
+              const isArchived = project.status.toLowerCase() === "archived";
+              return (
+                <article
+                  key={project.id}
+                  className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 flex flex-col justify-between gap-4 hover:border-zinc-600 transition"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <Link
+                        href={`/projects/${project.id}`}
+                        className="text-sm font-medium text-white hover:underline underline-offset-4 truncate"
+                      >
+                        {project.name}
+                      </Link>
+                      <span
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] uppercase tracking-wider border ${
+                          isArchived
+                            ? "border-zinc-800 bg-black text-zinc-500"
+                            : "border-white bg-white text-black font-semibold"
+                        }`}
+                      >
+                        {project.status}
                       </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
+                    </div>
+                    <p className="mt-2 text-xs text-zinc-500 tabular-nums">
+                      Scan terakhir:{" "}
+                      {project.last_scan_at
+                        ? new Date(project.last_scan_at).toLocaleString("id-ID")
+                        : "Belum pernah"}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-3 border-t border-zinc-800/80">
+                    <Link
+                      href={`/projects/${project.id}`}
+                      className="inline-flex items-center gap-1 rounded-full bg-zinc-900 border border-zinc-800 px-3 py-1 text-xs text-zinc-200 hover:border-zinc-500 hover:text-white transition"
+                    >
+                      <span>Buka</span>
+                      <ArrowUpRight className="h-3 w-3" strokeWidth={1.5} />
+                    </Link>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleArchive(project)}
+                        title={isArchived ? "Aktifkan" : "Arsipkan"}
+                        className="rounded-full border border-zinc-800 bg-black p-1.5 text-zinc-400 hover:border-zinc-600 hover:text-white transition"
+                      >
+                        <Archive className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openDeleteModal(project)}
+                        title="Hapus proyek"
+                        className="rounded-full border border-zinc-800 bg-black p-1.5 text-zinc-400 hover:border-zinc-600 hover:text-white transition"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Popup Delete — gaya type-to-confirm */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => !deleting && setDeleteTarget(null)}
+        title={`Delete ${deleteTarget?.name ?? "project"}?`}
+        description="Ini akan menghapus proyek beserta seluruh riwayat scan dan temuannya secara permanen. Tidak dapat dibatalkan."
+        maxWidthClass="max-w-md"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => setDeleteTarget(null)}
+              className="h-9 rounded-lg border border-zinc-800 bg-black px-4 text-xs font-medium text-zinc-300 hover:border-zinc-600 hover:text-white disabled:opacity-50 transition"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={deleting || !canConfirmDelete}
+              onClick={handleConfirmDelete}
+              className={`h-9 rounded-lg px-4 text-xs font-semibold transition ${
+                canConfirmDelete
+                  ? "bg-white text-black hover:bg-zinc-200"
+                  : "bg-zinc-900 border border-zinc-800 text-zinc-500 cursor-not-allowed"
+              }`}
+            >
+              {deleting ? "Deleting..." : "Delete project"}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl border border-zinc-800 bg-black p-4 grid grid-cols-2 gap-4 text-xs">
+            <div>
+              <p className="text-sm font-semibold text-white capitalize">
+                {deleteTarget?.status}
+              </p>
+              <p className="text-[11px] text-zinc-500 mt-0.5">Status proyek</p>
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-white tabular-nums">
+                {deleteTarget?.last_scan_at ? "Scanned" : "Never"}
+              </p>
+              <p className="text-[11px] text-zinc-500 mt-0.5">Riwayat scan</p>
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="confirm-delete-input"
+              className="block text-xs text-zinc-300 mb-2"
+            >
+              Type{" "}
+              <span className="rounded bg-zinc-900 border border-zinc-800 px-1.5 py-0.5 font-mono text-[11px] text-white">
+                {deleteTarget?.name}
+              </span>{" "}
+              to confirm
+            </label>
+            <input
+              id="confirm-delete-input"
+              type="text"
+              autoFocus
+              value={confirmText}
+              onChange={(e) => setConfirmText(e.target.value)}
+              placeholder={deleteTarget?.name}
+              className="w-full h-9 rounded-lg border border-zinc-800 bg-black px-3 font-mono text-xs text-white placeholder:text-zinc-600 focus:border-zinc-500 focus:outline-none transition"
+            />
           </div>
         </div>
-      )}
-    </main>
+      </Modal>
+    </AppShell>
   );
 }

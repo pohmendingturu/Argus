@@ -2,8 +2,31 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --argus-bg: #000000;
+  --argus-surface: #09090b;
+  --argus-elevated: #18181b;
+  --argus-border: #27272a;
+  --argus-text: #ffffff;
+  --argus-muted: #a1a1aa;
+  --argus-accent: #ffffff;
+  --argus-radius-sm: 8px;
+  --argus-radius-md: 12px;
+  --argus-radius-lg: 16px;
+}
+
 body {
   background-color: #09090b;
   color: #f4f4f5;
   font-feature-settings: "tnum" on, "lnum" on;
+}
+
+.argus-app {
+  background-color: var(--argus-bg);
+  color: var(--argus-text);
+}
+
+.argus-app ::selection {
+  background-color: #ffffff;
+  color: #000000;
 }
