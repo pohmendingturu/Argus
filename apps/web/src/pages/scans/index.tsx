@@ -1,14 +1,23 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
-import { RefreshCw, ScanLine } from "lucide-react";
+import {
+  ArrowRight,
+  Check,
+  Plus,
+  RefreshCw,
+  ScanLine,
+  Search,
+} from "lucide-react";
 import { apiRequest, ApiError } from "@/lib/api";
 import { getToken } from "@/lib/auth";
 import AppShell from "@/components/layout/AppShell";
+import Modal from "@/components/ui/Modal";
 
 interface ProjectItem {
   id: string;
   name: string;
+  status?: string;
 }
 
 interface ScanItem {
@@ -51,11 +60,17 @@ function formatDuration(ms?: number | null) {
 
 export default function ScansPage() {
   const router = useRouter();
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [scans, setScans] = useState<ScanWithProject[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Popup pilih proyek untuk New Scan
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [projectSearch, setProjectSearch] = useState("");
+  const [selectedProjectId, setSelectedProjectId] = useState<string>("");
 
   async function loadAllScans() {
     setLoading(true);
@@ -64,9 +79,11 @@ export default function ScansPage() {
       const projData = await apiRequest<{ projects: ProjectItem[] }>(
         "/projects"
       );
+      const allProjects = projData.projects ?? [];
+      setProjects(allProjects);
 
       const perProject = await Promise.all(
-        (projData.projects ?? []).map(async (project) => {
+        allProjects.map(async (project) => {
           try {
             const scanData = await apiRequest<{ scans: ScanItem[] }>(
               `/projects/${project.id}/scans`
@@ -114,6 +131,23 @@ export default function ScansPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router.isReady]);
 
+  function openProjectPicker() {
+    setProjectSearch("");
+    setSelectedProjectId((prev) =>
+      prev && projects.some((p) => p.id === prev)
+        ? prev
+        : projects[0]?.id ?? ""
+    );
+    setPickerOpen(true);
+  }
+
+  function handleContinueToProject(projectId?: string) {
+    const targetId = projectId || selectedProjectId;
+    if (!targetId) return;
+    setPickerOpen(false);
+    router.push(`/projects/${targetId}`);
+  }
+
   const filteredScans = scans.filter((scan) => {
     const matchStatus =
       statusFilter === "all" || scan.status.toLowerCase() === statusFilter;
@@ -125,16 +159,22 @@ export default function ScansPage() {
     return matchStatus && matchSearch;
   });
 
+  const filteredProjects = projects.filter((p) =>
+    p.name.toLowerCase().includes(projectSearch.trim().toLowerCase())
+  );
+
   return (
     <AppShell
       title="Scans"
       action={
-        <Link
-          href="/projects"
-          className="h-8 inline-flex items-center rounded-full bg-white px-3.5 text-xs font-medium text-black hover:bg-zinc-200 transition"
+        <button
+          type="button"
+          onClick={openProjectPicker}
+          className="h-8 inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-medium text-black hover:bg-zinc-200 transition"
         >
-          + New Scan
-        </Link>
+          <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+          <span>New Scan</span>
+        </button>
       }
     >
       <div className="space-y-5">
@@ -203,12 +243,13 @@ export default function ScansPage() {
                 ? "Tidak ada scan dengan status tersebut."
                 : "Belum ada scan yang dijalankan."}
             </p>
-            <Link
-              href="/projects"
-              className="inline-block text-xs text-white underline underline-offset-4 hover:text-zinc-300"
+            <button
+              type="button"
+              onClick={openProjectPicker}
+              className="inline-block text-xs text-white underline underline-offset-4 hover:text-zinc-300 transition"
             >
               Pilih proyek untuk menjalankan scan
-            </Link>
+            </button>
           </div>
         ) : (
           <div className="rounded-2xl border border-zinc-800 bg-zinc-950 overflow-hidden">
@@ -282,6 +323,107 @@ export default function ScansPage() {
           </div>
         )}
       </div>
+
+      {/* Popup Pilih Proyek untuk Scan */}
+      <Modal
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        title="Pilih proyek untuk scan"
+        description="Pilih proyek yang ingin dibuka untuk mengunggah ZIP atau menjalankan analisis keamanan."
+        maxWidthClass="max-w-md"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setPickerOpen(false)}
+              className="h-9 rounded-lg border border-zinc-800 bg-black px-4 text-xs font-medium text-zinc-300 hover:border-zinc-600 hover:text-white transition"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={!selectedProjectId}
+              onClick={() => handleContinueToProject()}
+              className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-white px-4 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-40 transition"
+            >
+              <span>Buka proyek</span>
+              <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} />
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500"
+              strokeWidth={1.5}
+              aria-hidden="true"
+            />
+            <input
+              type="text"
+              autoFocus
+              value={projectSearch}
+              onChange={(e) => setProjectSearch(e.target.value)}
+              placeholder="Cari nama proyek..."
+              className="w-full h-9 rounded-lg border border-zinc-800 bg-black pl-9 pr-3 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-zinc-500 focus:outline-none transition"
+            />
+          </div>
+
+          <div className="max-h-72 overflow-y-auto space-y-1 pr-0.5">
+            {filteredProjects.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-zinc-800 bg-black/50 px-4 py-8 text-center space-y-2">
+                <p className="text-xs text-zinc-500">
+                  {projects.length === 0
+                    ? "Belum ada proyek yang dibuat."
+                    : "Tidak ada proyek yang cocok dengan pencarian."}
+                </p>
+                {projects.length === 0 && (
+                  <Link
+                    href="/projects"
+                    onClick={() => setPickerOpen(false)}
+                    className="inline-block text-xs text-white underline underline-offset-4 hover:text-zinc-300"
+                  >
+                    Buka halaman Projects
+                  </Link>
+                )}
+              </div>
+            ) : (
+              filteredProjects.map((project) => {
+                const isSelected = project.id === selectedProjectId;
+                return (
+                  <button
+                    key={project.id}
+                    type="button"
+                    onClick={() => setSelectedProjectId(project.id)}
+                    onDoubleClick={() => handleContinueToProject(project.id)}
+                    className={`w-full flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                      isSelected
+                        ? "border-white bg-zinc-900 text-white"
+                        : "border-zinc-800/80 bg-black text-zinc-300 hover:border-zinc-600 hover:text-white"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium truncate">
+                        {project.name}
+                      </p>
+                      <p className="text-[11px] text-zinc-500 capitalize mt-0.5">
+                        {project.status || "active"}
+                      </p>
+                    </div>
+                    {isSelected && (
+                      <Check
+                        className="h-4 w-4 shrink-0 text-white"
+                        strokeWidth={2}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </Modal>
     </AppShell>
   );
 }
