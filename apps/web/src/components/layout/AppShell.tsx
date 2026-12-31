@@ -44,6 +44,14 @@ interface NotificationItem {
   created_at: string;
 }
 
+interface CurrentUser {
+  id: string;
+  name: string;
+  username: string | null;
+  email: string;
+  avatar_path: string | null;
+}
+
 interface AppShellProps {
   title: string;
   children: ReactNode;
@@ -62,6 +70,14 @@ const ACTIVE_PROJECT_KEY = "argus_active_project_id";
 const PREFS_STORAGE_KEY = "argus_user_preferences";
 const SCANNER_OPTIONS = ["Semgrep", "Gitleaks", "OSV-Scanner"] as const;
 
+const RAW_API_ORIGIN = (
+  process.env.NEXT_PUBLIC_API_BASE_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  "http://localhost:8000"
+)
+  .replace(/\/+$/, "")
+  .replace(/\/api\/v1$/, "");
+
 const NAV_ITEMS: NavItem[] = [
   { label: "Dashboard", en: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { label: "Projects", en: "Projects", href: "/projects", icon: FolderKanban },
@@ -70,6 +86,30 @@ const NAV_ITEMS: NavItem[] = [
   { label: "Reports", en: "Reports", href: "/reports", icon: FileText },
   { label: "Settings", en: "Settings", href: "/settings", icon: Settings },
 ];
+
+function resolveAvatarUrl(avatarPath: string | null | undefined): string | null {
+  if (!avatarPath) return null;
+  const trimmed = avatarPath.trim();
+  if (!trimmed) return null;
+  if (
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("data:")
+  ) {
+    return trimmed;
+  }
+  return `${RAW_API_ORIGIN}${trimmed.startsWith("/") ? trimmed : `/${trimmed}`}`;
+}
+
+function getInitials(name: string): string {
+  const parts = name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return "U";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
 
 export function applyUiPreferences(prefs: {
   theme?: string;
@@ -113,6 +153,10 @@ export default function AppShell({
 
   const [search, setSearch] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  // Current logged-in user (name & avatar)
+  const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
 
   // UI Preferences (Theme / Language / Compact)
   const [compactMode, setCompactMode] = useState(false);
@@ -197,6 +241,17 @@ export default function AppShell({
   useEffect(() => {
     if (!getToken()) return;
     let active = true;
+
+    (async () => {
+      try {
+        const meRes = await apiRequest<{ user: CurrentUser }>("/auth/me");
+        if (!active || !meRes.user) return;
+        setCurrentUser(meRes.user);
+        setAvatarFailed(false);
+      } catch {
+        // Abaikan jika belum login atau token tidak valid
+      }
+    })();
 
     (async () => {
       try {
@@ -291,6 +346,8 @@ export default function AppShell({
           setSelectedProjectId(saved);
         } else if (list.length > 0) {
           setSelectedProjectId(list[0].id);
+        } else {
+          setSelectedProjectId("");
         }
       } catch {
         // Abaikan jika belum login atau API belum siap
@@ -441,6 +498,17 @@ export default function AppShell({
     router.push("/login");
   }
 
+  const displayName =
+    currentUser?.name ||
+    currentUser?.username ||
+    userEmail ||
+    currentUser?.email ||
+    "Account";
+  const resolvedAvatar = !avatarFailed
+    ? resolveAvatarUrl(currentUser?.avatar_path)
+    : null;
+  const userInitials = getInitials(displayName);
+
   const previewInitials = (newName.trim() || "AP")
     .split(/[\s-_]+/)
     .slice(0, 2)
@@ -468,22 +536,30 @@ export default function AppShell({
         }`}
       >
         <div className="p-3.5 space-y-4">
-          <div className="flex items-center justify-between px-2 py-1">
+          <div className="flex items-center justify-between gap-2 px-2 py-1">
             <Link
-              href="/dashboard"
-              className="flex items-center gap-2 text-xs font-semibold tracking-wider uppercase text-white"
+              href="/settings"
+              className="flex items-center gap-2.5 min-w-0 text-xs font-semibold text-white hover:opacity-90 transition"
+              title={displayName}
             >
-              <img
-                src="/logo.svg"
-                alt="Argus Logo"
-                className="h-5 w-5 object-contain"
-              />
-              <span>Argus Free</span>
+              {resolvedAvatar ? (
+                <img
+                  src={resolvedAvatar}
+                  alt={displayName}
+                  onError={() => setAvatarFailed(true)}
+                  className="h-6 w-6 rounded-full object-cover border border-zinc-700 shrink-0"
+                />
+              ) : (
+                <span className="h-6 w-6 rounded-full border border-zinc-700 bg-zinc-900 flex items-center justify-center text-[10px] font-semibold text-zinc-100 shrink-0">
+                  {userInitials}
+                </span>
+              )}
+              <span className="truncate">{displayName}</span>
             </Link>
             <button
               type="button"
               onClick={() => setMobileOpen(false)}
-              className="md:hidden rounded-md border border-zinc-800 bg-zinc-900 p-1 text-zinc-400 hover:text-white transition"
+              className="md:hidden rounded-md border border-zinc-800 bg-zinc-900 p-1 text-zinc-400 hover:text-white transition shrink-0"
               aria-label="Tutup menu"
             >
               <X className="h-3.5 w-3.5" strokeWidth={1.5} />
@@ -542,8 +618,10 @@ export default function AppShell({
         </div>
 
         <div className="p-3.5 border-t border-zinc-800/80 space-y-2 pb-12 md:pb-3.5">
-          {userEmail && (
-            <p className="px-2 text-xs text-zinc-500 truncate">{userEmail}</p>
+          {(userEmail || currentUser?.email) && (
+            <p className="px-2 text-xs text-zinc-500 truncate">
+              {userEmail || currentUser?.email}
+            </p>
           )}
           <button
             type="button"
@@ -577,7 +655,7 @@ export default function AppShell({
             >
               <span className="h-2 w-2 rounded-full bg-white shrink-0" />
               <span className="max-w-[140px] truncate">
-                {activeProject ? activeProject.name : "argus"}
+                {activeProject ? activeProject.name : "None"}
               </span>
               <ChevronsUpDown
                 className="h-3.5 w-3.5 text-zinc-500"
