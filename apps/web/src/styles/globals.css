@@ -2,7 +2,8 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
+:root,
+html.dark {
   --argus-bg: #000000;
   --argus-surface: #09090b;
   --argus-elevated: #18181b;
@@ -15,9 +16,19 @@
   --argus-radius-lg: 16px;
 }
 
+html.light {
+  --argus-bg: #f4f4f5;
+  --argus-surface: #ffffff;
+  --argus-elevated: #e4e4e7;
+  --argus-border: #d4d4d8;
+  --argus-text: #09090b;
+  --argus-muted: #52525b;
+  --argus-accent: #09090b;
+}
+
 body {
-  background-color: #09090b;
-  color: #f4f4f5;
+  background-color: var(--argus-surface);
+  color: var(--argus-text);
   font-feature-settings: "tnum" on, "lnum" on;
 }
 
@@ -27,6 +38,29 @@ body {
 }
 
 .argus-app ::selection {
-  background-color: #ffffff;
-  color: #000000;
+  background-color: var(--argus-accent);
+  color: var(--argus-bg);
+}
+
+/* Light theme overrides (scoped ke .argus-app agar landing/login tetap utuh) */
+html.light .argus-app {
+  filter: invert(0.93) hue-rotate(180deg);
+}
+
+html.light .argus-app img {
+  filter: invert(1) hue-rotate(180deg);
+}
+
+/* Compact Mode */
+.argus-app.argus-compact main {
+  padding: 1rem !important;
+}
+
+.argus-app.argus-compact header {
+  height: 3rem !important;
+}
+
+.argus-app.argus-compact aside nav a {
+  padding-top: 0.375rem !important;
+  padding-bottom: 0.375rem !important;
 }

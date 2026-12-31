@@ -4,3 +4,4 @@ pub mod internal_worker;
 pub mod projects;
 pub mod reports;
 pub mod scans;
+pub mod settings;

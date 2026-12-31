@@ -4,12 +4,14 @@ export type FindingStatus = "open" | "resolved" | "ignored";
 export interface Finding {
   id: string;
   scan_id: string;
+  project_id?: string;
+  project_name?: string;
   rule_id: string;
   category: string;
   severity: FindingSeverity;
   title: string;
   file: string;
-  line: number;
+  line: number | null;
   description: string;
   recommendation: string;
   source: string;
@@ -17,4 +19,15 @@ export interface Finding {
   evidence_masked: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface FindingSummaryStats {
+  total: number;
+  open: number;
+  resolved: number;
+  ignored: number;
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
 }

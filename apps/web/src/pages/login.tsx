@@ -10,8 +10,10 @@ import SpecularButton from "@/components/ui/SpecularButton";
 import ShinyText from "@/components/ui/ShinyText";
 
 interface AuthResponse {
-  token: string;
-  user: { id: string; name: string; email: string };
+  token?: string;
+  user?: { id: string; name: string; email: string };
+  requires_2fa?: boolean;
+  challenge_token?: string;
 }
 
 export default function LoginPage() {
@@ -19,6 +21,11 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+
+  // 2FA challenge state
+  const [challengeToken, setChallengeToken] = useState<string | null>(null);
+  const [totpCode, setTotpCode] = useState("");
+
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -33,11 +40,49 @@ export default function LoginPage() {
         method: "POST",
         body: JSON.stringify({ email, password }),
       });
-      setToken(data.token);
-      await router.push("/dashboard");
+
+      if (data.requires_2fa && data.challenge_token) {
+        setChallengeToken(data.challenge_token);
+        setTotpCode("");
+        return;
+      }
+
+      if (data.token) {
+        setToken(data.token);
+        await router.push("/dashboard");
+      }
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Gagal masuk. Coba lagi."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleVerify2FA(e: FormEvent) {
+    e.preventDefault();
+    if (!challengeToken) return;
+    setError(null);
+    setNotice(null);
+    setLoading(true);
+    try {
+      const data = await apiRequest<AuthResponse>("/auth/2fa/verify", {
+        method: "POST",
+        body: JSON.stringify({
+          challenge_token: challengeToken,
+          code: totpCode.trim(),
+        }),
+      });
+      if (data.token) {
+        setToken(data.token);
+        await router.push("/dashboard");
+      }
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Kode verifikasi tidak valid."
       );
     } finally {
       setLoading(false);
@@ -49,9 +94,96 @@ export default function LoginPage() {
     setNotice(`Login dengan ${provider} belum tersedia pada versi ini.`);
   }
 
-  const formContent = (
+  const formContent = challengeToken ? (
     <>
-      {/* Logo mobile/tablet */}
+      <Link
+        href="/"
+        className="lg:hidden flex items-center gap-2.5 w-fit mb-6"
+      >
+        <img
+          src="/logo.svg"
+          alt="Argus Logo"
+          className="w-8 h-8 object-contain"
+        />
+        <span className="text-base font-semibold tracking-tight text-neutral-900">
+          Argus
+        </span>
+      </Link>
+
+      <h1 className="text-[26px] font-semibold tracking-tight text-neutral-900 mb-2">
+        Two-Factor Verification
+      </h1>
+      <p className="text-sm text-neutral-500 mb-6">
+        Masukkan 6 digit kode dari aplikasi authenticator atau salah satu
+        recovery code akun kamu.
+      </p>
+
+      {error && (
+        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
+          {error}
+        </div>
+      )}
+
+      <form onSubmit={handleVerify2FA} className="space-y-3">
+        <div>
+          <label htmlFor="totp-code" className="sr-only">
+            Verification code
+          </label>
+          <input
+            id="totp-code"
+            type="text"
+            required
+            autoFocus
+            autoComplete="one-time-code"
+            placeholder="123456 atau XXXX-XXXX"
+            value={totpCode}
+            onChange={(e) => setTotpCode(e.target.value)}
+            className="w-full h-11 rounded-xl border border-neutral-200 bg-neutral-50 px-4 text-center text-base font-mono tracking-widest text-neutral-900 placeholder:text-neutral-400 placeholder:text-sm placeholder:tracking-normal focus:border-neutral-900 focus:bg-white focus:outline-none transition"
+          />
+        </div>
+
+        <div className="pt-1">
+          <SpecularButton
+            type="submit"
+            disabled={loading || !totpCode.trim()}
+            size="md"
+            radius={999}
+            tint="#0a0a0a"
+            tintOpacity={1}
+            textColor="#fafafa"
+            lineColor="#ffffff"
+            baseColor="#3f3f46"
+            intensity={1}
+            idleIntensity={0.35}
+            shineSize={10}
+            shineFade={34}
+            thickness={1.2}
+            glow={1}
+            followMouse
+            proximity={220}
+            className="w-full h-11 text-sm font-medium disabled:opacity-50"
+          >
+            {loading ? "Verifying..." : "Verify & Sign in"}
+          </SpecularButton>
+        </div>
+      </form>
+
+      <div className="mt-5 text-center">
+        <button
+          type="button"
+          onClick={() => {
+            setChallengeToken(null);
+            setTotpCode("");
+            setError(null);
+          }}
+          className="text-[13px] font-medium text-neutral-600 underline underline-offset-4 hover:text-neutral-900 transition"
+        >
+          Back to sign in
+        </button>
+      </div>
+    </>
+  ) : (
+    <>
       <Link
         href="/"
         className="lg:hidden flex items-center gap-2.5 w-fit mb-6"
@@ -245,7 +377,6 @@ export default function LoginPage() {
 
   return (
     <main className="relative min-h-screen overflow-hidden bg-[#dedede] lg:bg-white text-neutral-900 p-4 sm:p-6 flex items-center justify-center">
-      {/* Background Dither penuh (Hanya HP & Tablet) */}
       <div className="lg:hidden absolute inset-0 z-0 pointer-events-none">
         <Dither
           waveColor="#474747"
@@ -266,7 +397,6 @@ export default function LoginPage() {
       </div>
 
       <div className="relative z-10 w-full max-w-6xl min-h-[640px] lg:min-h-[720px] grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
-        {/* Panel Kiri dengan Background Dither (Hanya tampil di Desktop) */}
         <section className="hidden lg:flex relative rounded-[24px] overflow-hidden bg-[#dedede] p-10 flex-col justify-between">
           <div className="absolute inset-0 z-0 pointer-events-none">
             <Dither
@@ -330,7 +460,6 @@ export default function LoginPage() {
           </AnimatedContent>
         </section>
 
-        {/* Panel Kanan */}
         <section className="flex items-center justify-center px-0 sm:px-6 lg:px-8 py-4 sm:py-6">
           <AnimatedContent
             trigger="mount"
@@ -338,7 +467,6 @@ export default function LoginPage() {
             duration={0.75}
             className="w-full max-w-[420px] lg:max-w-[380px]"
           >
-            {/* HP & Tablet: Pakai SpotlightCard */}
             <div className="lg:hidden">
               <SpotlightCard
                 theme="light"
@@ -359,7 +487,6 @@ export default function LoginPage() {
               </SpotlightCard>
             </div>
 
-            {/* Desktop: Bersih tanpa SpotlightCard */}
             <div className="hidden lg:block">{formContent}</div>
           </AnimatedContent>
         </section>

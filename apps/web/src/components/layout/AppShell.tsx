@@ -8,6 +8,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/router";
 import {
+  Bell,
   Check,
   ChevronsUpDown,
   FileText,
@@ -33,6 +34,16 @@ interface ProjectOption {
   status?: string;
 }
 
+interface NotificationItem {
+  id: string;
+  category: string;
+  title: string;
+  message: string;
+  link: string | null;
+  is_read: boolean;
+  created_at: string;
+}
+
 interface AppShellProps {
   title: string;
   children: ReactNode;
@@ -42,21 +53,53 @@ interface AppShellProps {
 
 interface NavItem {
   label: string;
+  en: string;
   href: string;
   icon: LucideIcon;
 }
 
 const ACTIVE_PROJECT_KEY = "argus_active_project_id";
+const PREFS_STORAGE_KEY = "argus_user_preferences";
 const SCANNER_OPTIONS = ["Semgrep", "Gitleaks", "OSV-Scanner"] as const;
 
 const NAV_ITEMS: NavItem[] = [
-  { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-  { label: "Projects", href: "/projects", icon: FolderKanban },
-  { label: "Scans", href: "/scans", icon: ScanLine },
-  { label: "Findings", href: "/findings", icon: ShieldAlert },
-  { label: "Reports", href: "/reports", icon: FileText },
-  { label: "Settings", href: "/settings", icon: Settings },
+  { label: "Dashboard", en: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
+  { label: "Projects", en: "Projects", href: "/projects", icon: FolderKanban },
+  { label: "Scans", en: "Scans", href: "/scans", icon: ScanLine },
+  { label: "Findings", en: "Findings", href: "/findings", icon: ShieldAlert },
+  { label: "Reports", en: "Reports", href: "/reports", icon: FileText },
+  { label: "Settings", en: "Settings", href: "/settings", icon: Settings },
 ];
+
+export function applyUiPreferences(prefs: {
+  theme?: string;
+  compact_mode?: boolean;
+  language?: string;
+}) {
+  if (typeof window === "undefined") return;
+  const root = document.documentElement;
+  const theme = prefs.theme || "dark";
+  const resolved =
+    theme === "system"
+      ? window.matchMedia("(prefers-color-scheme: light)").matches
+        ? "light"
+        : "dark"
+      : theme;
+
+  root.classList.remove("dark", "light");
+  root.classList.add(resolved === "light" ? "light" : "dark");
+
+  window.localStorage.setItem(
+    PREFS_STORAGE_KEY,
+    JSON.stringify({
+      theme,
+      compact_mode: Boolean(prefs.compact_mode),
+      language: prefs.language || "id",
+    })
+  );
+
+  window.dispatchEvent(new CustomEvent("argus:preferences-updated"));
+}
 
 export default function AppShell({
   title,
@@ -66,9 +109,19 @@ export default function AppShell({
 }: AppShellProps) {
   const router = useRouter();
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const notifRef = useRef<HTMLDivElement>(null);
 
   const [search, setSearch] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  // UI Preferences (Theme / Language / Compact)
+  const [compactMode, setCompactMode] = useState(false);
+  const [language, setLanguage] = useState<"id" | "en">("id");
+
+  // Notifications
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
 
   // Project list & active project
   const [projects, setProjects] = useState<ProjectOption[]>([]);
@@ -78,7 +131,7 @@ export default function AppShell({
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const [projectFilter, setProjectFilter] = useState("");
 
-  // Popup New Project (2-kolom dengan Live Preview)
+  // Popup New Project
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [newDescription, setNewDescription] = useState("");
@@ -90,6 +143,97 @@ export default function AppShell({
   const [previewMode, setPreviewMode] = useState<"card" | "summary">("card");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+
+  async function fetchNotifications() {
+    if (!getToken()) return;
+    try {
+      const res = await apiRequest<{
+        notifications: NotificationItem[];
+        unread_count: number;
+      }>("/settings/notifications");
+      setNotifications(res.notifications ?? []);
+      setUnreadCount(res.unread_count ?? 0);
+    } catch {
+      // Abaikan jika backend belum migrasi Fase 3
+    }
+  }
+
+  useEffect(() => {
+    function syncLocalPrefs() {
+      if (typeof window === "undefined") return;
+      try {
+        const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as {
+          theme?: string;
+          compact_mode?: boolean;
+          language?: string;
+        };
+        setCompactMode(Boolean(parsed.compact_mode));
+        setLanguage(parsed.language === "en" ? "en" : "id");
+
+        const root = document.documentElement;
+        const theme = parsed.theme || "dark";
+        const resolved =
+          theme === "system"
+            ? window.matchMedia("(prefers-color-scheme: light)").matches
+              ? "light"
+              : "dark"
+            : theme;
+        root.classList.remove("dark", "light");
+        root.classList.add(resolved === "light" ? "light" : "dark");
+      } catch {
+        // ignore invalid cached prefs
+      }
+    }
+
+    syncLocalPrefs();
+    window.addEventListener("argus:preferences-updated", syncLocalPrefs);
+    return () => {
+      window.removeEventListener("argus:preferences-updated", syncLocalPrefs);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!getToken()) return;
+    let active = true;
+
+    (async () => {
+      try {
+        const res = await apiRequest<{
+          preferences: {
+            theme: string;
+            language: string;
+            compact_mode: boolean;
+          };
+        }>("/settings/preferences");
+        if (!active || !res.preferences) return;
+        applyUiPreferences(res.preferences);
+      } catch {
+        // Abaikan jika backend belum migrasi Fase 2
+      }
+    })();
+
+    fetchNotifications();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    function onClickOutside(e: MouseEvent) {
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    }
+    if (notifOpen) {
+      document.addEventListener("mousedown", onClickOutside);
+    }
+    return () => {
+      document.removeEventListener("mousedown", onClickOutside);
+    };
+  }, [notifOpen]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -105,6 +249,7 @@ export default function AppShell({
         searchInputRef.current?.focus();
       } else if (e.key === "Escape") {
         setMobileOpen(false);
+        setNotifOpen(false);
       }
     }
 
@@ -156,6 +301,46 @@ export default function AppShell({
       active = false;
     };
   }, [router.query.id, router.query.project_id]);
+
+  async function handleToggleNotif() {
+    const next = !notifOpen;
+    setNotifOpen(next);
+    if (next) {
+      fetchNotifications();
+    }
+  }
+
+  async function handleMarkRead(item: NotificationItem) {
+    if (!item.is_read) {
+      try {
+        await apiRequest(`/settings/notifications/${item.id}/read`, {
+          method: "POST",
+        });
+        setNotifications((prev) =>
+          prev.map((n) => (n.id === item.id ? { ...n, is_read: true } : n))
+        );
+        setUnreadCount((c) => Math.max(0, c - 1));
+      } catch {
+        // ignore
+      }
+    }
+    if (item.link) {
+      setNotifOpen(false);
+      router.push(item.link);
+    }
+  }
+
+  async function handleMarkAllRead() {
+    try {
+      await apiRequest("/settings/notifications/read-all", {
+        method: "POST",
+      });
+      setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+      setUnreadCount(0);
+    } catch {
+      // ignore
+    }
+  }
 
   const activeProject = projects.find((p) => p.id === selectedProjectId);
   const filteredProjects = projects.filter((p) =>
@@ -210,7 +395,11 @@ export default function AppShell({
     if (e) e.preventDefault();
     const trimmed = newName.trim();
     if (!trimmed) {
-      setCreateError("Nama proyek wajib diisi.");
+      setCreateError(
+        language === "en"
+          ? "Project name is required."
+          : "Nama proyek wajib diisi."
+      );
       return;
     }
 
@@ -236,7 +425,11 @@ export default function AppShell({
       router.push(`/projects/${created.id}`);
     } catch (err) {
       setCreateError(
-        err instanceof ApiError ? err.message : "Gagal membuat proyek baru."
+        err instanceof ApiError
+          ? err.message
+          : language === "en"
+            ? "Failed to create project."
+            : "Gagal membuat proyek baru."
       );
     } finally {
       setCreating(false);
@@ -255,7 +448,11 @@ export default function AppShell({
     .join("");
 
   return (
-    <div className="argus-app min-h-screen bg-black text-zinc-100 flex">
+    <div
+      className={`argus-app min-h-screen bg-black text-zinc-100 flex ${
+        compactMode ? "argus-compact" : ""
+      }`}
+    >
       {mobileOpen && (
         <div
           className="fixed inset-0 z-40 bg-black/80 backdrop-blur-xs md:hidden"
@@ -304,7 +501,7 @@ export default function AppShell({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Find..."
+              placeholder={language === "en" ? "Find..." : "Cari..."}
               aria-label="Cari menu navigasi"
               className="w-full h-8 rounded-lg border border-zinc-800 bg-black pl-8 pr-7 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-500 focus:outline-none transition"
             />
@@ -335,14 +532,16 @@ export default function AppShell({
                     strokeWidth={1.5}
                     aria-hidden="true"
                   />
-                  <span className="truncate">{item.label}</span>
+                  <span className="truncate">
+                    {language === "en" ? item.en : item.label}
+                  </span>
                 </Link>
               );
             })}
           </nav>
         </div>
 
-        <div className="p-3.5 border-t border-zinc-800/80 space-y-2">
+        <div className="p-3.5 border-t border-zinc-800/80 space-y-2 pb-12 md:pb-3.5">
           {userEmail && (
             <p className="px-2 text-xs text-zinc-500 truncate">{userEmail}</p>
           )}
@@ -351,7 +550,7 @@ export default function AppShell({
             onClick={handleLogout}
             className="w-full flex items-center justify-between rounded-lg border border-zinc-800 bg-black px-3 py-1.5 text-xs text-zinc-400 hover:border-zinc-600 hover:text-white transition"
           >
-            <span>Sign out</span>
+            <span>{language === "en" ? "Sign out" : "Keluar"}</span>
             <LogOut className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
           </button>
         </div>
@@ -392,6 +591,82 @@ export default function AppShell({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {/* Notification Bell Dropdown */}
+            <div className="relative" ref={notifRef}>
+              <button
+                type="button"
+                onClick={handleToggleNotif}
+                aria-label={language === "en" ? "Notifications" : "Notifikasi"}
+                className="relative h-8 w-8 rounded-full border border-zinc-800 bg-zinc-950 flex items-center justify-center text-zinc-300 hover:border-zinc-600 hover:text-white transition"
+              >
+                <Bell className="h-3.5 w-3.5" strokeWidth={1.75} />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 h-4 min-w-[16px] rounded-full bg-white px-1 text-[10px] font-bold text-black flex items-center justify-center leading-none">
+                    {unreadCount > 9 ? "9+" : unreadCount}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-80 rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl overflow-hidden z-50">
+                  <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800/80">
+                    <span className="text-xs font-semibold text-white">
+                      {language === "en" ? "Notifications" : "Notifikasi"}
+                    </span>
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleMarkAllRead}
+                        className="text-[11px] text-zinc-400 hover:text-white transition"
+                      >
+                        {language === "en" ? "Mark all read" : "Tandai semua"}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="max-h-72 overflow-y-auto divide-y divide-zinc-800/70">
+                    {notifications.length === 0 ? (
+                      <div className="px-4 py-8 text-center text-xs text-zinc-500">
+                        {language === "en"
+                          ? "No notifications yet."
+                          : "Belum ada notifikasi."}
+                      </div>
+                    ) : (
+                      notifications.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleMarkRead(item)}
+                          className={`w-full text-left px-4 py-3 hover:bg-zinc-900/70 transition ${
+                            !item.is_read ? "bg-zinc-900/40" : ""
+                          }`}
+                        >
+                          <div className="flex items-start gap-2">
+                            {!item.is_read && (
+                              <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-white shrink-0" />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-medium text-zinc-100 truncate">
+                                {item.title}
+                              </p>
+                              <p className="text-[11px] text-zinc-400 mt-0.5 line-clamp-2">
+                                {item.message}
+                              </p>
+                              <p className="text-[10px] text-zinc-600 mt-1 tabular-nums">
+                                {new Date(item.created_at).toLocaleString(
+                                  language === "en" ? "en-US" : "id-ID"
+                                )}
+                              </p>
+                            </div>
+                          </div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
             {action ?? (
               <button
                 type="button"
@@ -399,7 +674,7 @@ export default function AppShell({
                 className="h-8 inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-medium text-black hover:bg-zinc-200 transition"
               >
                 <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-                <span>New Project</span>
+                <span>{language === "en" ? "New Project" : "Proyek Baru"}</span>
               </button>
             )}
           </div>
@@ -414,8 +689,12 @@ export default function AppShell({
       <Modal
         open={projectPickerOpen}
         onClose={() => setProjectPickerOpen(false)}
-        title="Switch project"
-        description="Pilih proyek aktif untuk membuka detail, upload ZIP, atau melihat riwayat scan."
+        title={language === "en" ? "Switch project" : "Ganti proyek"}
+        description={
+          language === "en"
+            ? "Select an active project to open details, upload ZIP, or view scan history."
+            : "Pilih proyek aktif untuk membuka detail, upload ZIP, atau melihat riwayat scan."
+        }
         maxWidthClass="max-w-md"
         footer={
           <>
