@@ -1,8 +1,8 @@
 import { FormEvent, useEffect, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/router";
 import { apiRequest, ApiError } from "@/lib/api";
 import { getToken, clearToken } from "@/lib/auth";
+import AppShell from "@/components/layout/AppShell";
 
 interface UserProfile {
   id: string;
@@ -92,82 +92,72 @@ export default function SettingsPage() {
   }
 
   return (
-    <main className="min-h-screen bg-white text-neutral-900 p-4 sm:p-6 md:p-8">
-      <div className="max-w-3xl mx-auto space-y-6">
+    <AppShell title="Settings" userEmail={user?.email}>
+      <div className="max-w-3xl space-y-5">
         <div>
-          <Link
-            href="/dashboard"
-            className="text-xs text-neutral-500 hover:text-neutral-900 transition"
-          >
-            ← Dashboard
-          </Link>
-          <h1 className="text-2xl font-semibold tracking-tight mt-1">
-            Settings
-          </h1>
-          <p className="text-sm text-neutral-500 mt-1">
+          <h2 className="text-lg font-semibold text-white">Settings</h2>
+          <p className="text-xs text-neutral-400 mt-1">
             Kelola informasi akun dan konfigurasi scan default untuk Argus Free.
           </p>
         </div>
 
         {error && (
-          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div className="rounded-md border border-red-900/70 bg-red-950/40 px-4 py-2.5 text-xs text-red-300">
             {error}
           </div>
         )}
 
         {savedMessage && (
-          <div className="rounded-xl border border-neutral-300 bg-neutral-100 px-4 py-3 text-sm text-neutral-900">
+          <div className="rounded-md border border-emerald-900/70 bg-emerald-950/40 px-4 py-2.5 text-xs text-emerald-300">
             {savedMessage}
           </div>
         )}
 
         {/* Profil Akun */}
-        <section className="rounded-2xl border border-neutral-200 bg-white p-5 sm:p-6">
-          <h2 className="text-base font-semibold text-neutral-900 mb-4">
-            Akun
-          </h2>
+        <section className="rounded-lg border border-neutral-800 bg-[#0a0a0a] p-5 sm:p-6">
+          <h3 className="text-sm font-medium text-white mb-4">Akun</h3>
           {loading ? (
-            <p className="text-sm text-neutral-500">Memuat informasi akun...</p>
+            <p className="text-xs text-neutral-500">Memuat informasi akun...</p>
           ) : user ? (
-            <div className="space-y-3 text-sm">
-              <div className="flex flex-col sm:flex-row sm:justify-between border-b border-neutral-100 pb-2.5">
+            <div className="space-y-3 text-xs">
+              <div className="flex flex-col sm:flex-row sm:justify-between border-b border-neutral-800/70 pb-2.5">
                 <span className="text-neutral-500">Nama</span>
-                <span className="font-medium text-neutral-900">{user.name}</span>
+                <span className="font-medium text-neutral-100">{user.name}</span>
               </div>
-              <div className="flex flex-col sm:flex-row sm:justify-between border-b border-neutral-100 pb-2.5">
+              <div className="flex flex-col sm:flex-row sm:justify-between border-b border-neutral-800/70 pb-2.5">
                 <span className="text-neutral-500">Email</span>
-                <span className="font-medium text-neutral-900">
+                <span className="font-medium text-neutral-100">
                   {user.email}
                 </span>
               </div>
               <div className="flex flex-col sm:flex-row sm:justify-between">
                 <span className="text-neutral-500">Paket</span>
-                <span className="font-medium text-neutral-900">
+                <span className="font-medium text-neutral-100">
                   Argus Free Edition
                 </span>
               </div>
             </div>
           ) : (
-            <p className="text-sm text-neutral-500">
+            <p className="text-xs text-neutral-500">
               Data akun belum tersedia.
             </p>
           )}
         </section>
 
         {/* Preferensi Scan */}
-        <section className="rounded-2xl border border-neutral-200 bg-white p-5 sm:p-6">
-          <h2 className="text-base font-semibold text-neutral-900 mb-1">
+        <section className="rounded-lg border border-neutral-800 bg-[#0a0a0a] p-5 sm:p-6">
+          <h3 className="text-sm font-medium text-white mb-1">
             Konfigurasi Scan Default
-          </h2>
+          </h3>
           <p className="text-xs text-neutral-500 mb-4">
             Pilih scanner default dan batas ukuran upload ZIP yang disukai.
           </p>
 
           <form onSubmit={handleSavePrefs} className="space-y-4">
-            <label className="flex items-center justify-between gap-3 text-sm cursor-pointer">
+            <label className="flex items-center justify-between gap-3 text-xs cursor-pointer">
               <div>
-                <p className="font-medium text-neutral-900">Semgrep</p>
-                <p className="text-xs text-neutral-500">
+                <p className="font-medium text-neutral-100">Semgrep</p>
+                <p className="text-neutral-500 mt-0.5">
                   Analisis kode statis &amp; pola keamanan.
                 </p>
               </div>
@@ -177,14 +167,14 @@ export default function SettingsPage() {
                 onChange={(e) =>
                   setPrefs((p) => ({ ...p, enableSemgrep: e.target.checked }))
                 }
-                className="h-4 w-4 rounded border-neutral-300 text-neutral-950 focus:ring-neutral-900"
+                className="h-4 w-4 rounded border-neutral-700 bg-black accent-white"
               />
             </label>
 
-            <label className="flex items-center justify-between gap-3 text-sm cursor-pointer">
+            <label className="flex items-center justify-between gap-3 text-xs cursor-pointer">
               <div>
-                <p className="font-medium text-neutral-900">Gitleaks</p>
-                <p className="text-xs text-neutral-500">
+                <p className="font-medium text-neutral-100">Gitleaks</p>
+                <p className="text-neutral-500 mt-0.5">
                   Deteksi API key, token, dan kredensial sensitif.
                 </p>
               </div>
@@ -194,14 +184,14 @@ export default function SettingsPage() {
                 onChange={(e) =>
                   setPrefs((p) => ({ ...p, enableGitleaks: e.target.checked }))
                 }
-                className="h-4 w-4 rounded border-neutral-300 text-neutral-950 focus:ring-neutral-900"
+                className="h-4 w-4 rounded border-neutral-700 bg-black accent-white"
               />
             </label>
 
-            <label className="flex items-center justify-between gap-3 text-sm cursor-pointer">
+            <label className="flex items-center justify-between gap-3 text-xs cursor-pointer">
               <div>
-                <p className="font-medium text-neutral-900">OSV-Scanner</p>
-                <p className="text-xs text-neutral-500">
+                <p className="font-medium text-neutral-100">OSV-Scanner</p>
+                <p className="text-neutral-500 mt-0.5">
                   Pemindaian kerentanan pada dependensi proyek.
                 </p>
               </div>
@@ -211,14 +201,14 @@ export default function SettingsPage() {
                 onChange={(e) =>
                   setPrefs((p) => ({ ...p, enableOsv: e.target.checked }))
                 }
-                className="h-4 w-4 rounded border-neutral-300 text-neutral-950 focus:ring-neutral-900"
+                className="h-4 w-4 rounded border-neutral-700 bg-black accent-white"
               />
             </label>
 
-            <div className="pt-2 border-t border-neutral-100">
+            <div className="pt-3 border-t border-neutral-800/70">
               <label
                 htmlFor="maxSize"
-                className="block text-sm font-medium text-neutral-900 mb-1.5"
+                className="block text-xs font-medium text-neutral-100 mb-1.5"
               >
                 Batas ukuran ZIP (MB)
               </label>
@@ -237,14 +227,14 @@ export default function SettingsPage() {
                     ),
                   }))
                 }
-                className="w-32 h-10 rounded-xl border border-neutral-200 bg-neutral-50 px-3 text-sm text-neutral-900 tabular-nums focus:border-neutral-900 focus:bg-white focus:outline-none transition"
+                className="w-28 h-9 rounded-md border border-neutral-800 bg-black px-3 text-xs text-neutral-100 tabular-nums focus:border-neutral-600 focus:outline-none"
               />
             </div>
 
-            <div className="pt-2">
+            <div className="pt-1">
               <button
                 type="submit"
-                className="h-10 rounded-full bg-neutral-950 px-5 text-sm font-medium text-white hover:bg-neutral-800 transition"
+                className="h-9 rounded-md bg-white px-4 text-xs font-medium text-black hover:bg-neutral-200 transition"
               >
                 Simpan Preferensi
               </button>
@@ -253,11 +243,9 @@ export default function SettingsPage() {
         </section>
 
         {/* Sesi */}
-        <section className="rounded-2xl border border-neutral-200 bg-white p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <section className="rounded-lg border border-neutral-800 bg-[#0a0a0a] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h2 className="text-base font-semibold text-neutral-900">
-              Keluar dari Sesi
-            </h2>
+            <h3 className="text-sm font-medium text-white">Keluar dari Sesi</h3>
             <p className="text-xs text-neutral-500 mt-0.5">
               Hapus sesi login saat ini dari browser.
             </p>
@@ -265,12 +253,12 @@ export default function SettingsPage() {
           <button
             type="button"
             onClick={handleLogout}
-            className="h-10 rounded-full border border-neutral-300 px-5 text-sm font-medium text-neutral-900 hover:bg-neutral-100 transition shrink-0"
+            className="h-9 rounded-md border border-neutral-800 bg-black px-4 text-xs font-medium text-neutral-200 hover:border-neutral-600 hover:text-white transition shrink-0"
           >
             Sign out
           </button>
         </section>
       </div>
-    </main>
+    </AppShell>
   );
 }

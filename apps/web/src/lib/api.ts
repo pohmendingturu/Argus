@@ -1,7 +1,14 @@
 import { getToken } from "@/lib/auth";
 
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000/api/v1";
+const rawApiBase = (
+  process.env.NEXT_PUBLIC_API_BASE_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  "http://localhost:8000"
+).replace(/\/+$/, "");
+
+const API_BASE_URL = rawApiBase.endsWith("/api/v1")
+  ? rawApiBase
+  : `${rawApiBase}/api/v1`;
 
 export class ApiError extends Error {
   status: number;

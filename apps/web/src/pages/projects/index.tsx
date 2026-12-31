@@ -3,220 +3,209 @@ import Link from "next/link";
 import { useRouter } from "next/router";
 import { apiRequest, ApiError } from "@/lib/api";
 import { getToken } from "@/lib/auth";
-import type { Project } from "@/types/project";
+import AppShell from "@/components/layout/AppShell";
 
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB"];
-  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+interface ProjectItem {
+  id: string;
+  name: string;
+  description?: string | null;
+  status: string;
+  last_scan_at?: string | null;
+  created_at: string;
 }
 
-export default function ProjectsPage() {
+export default function ProjectsIndexPage() {
   const router = useRouter();
-  const [projects, setProjects] = useState<Project[]>([]);
+  const [projects, setProjects] = useState<ProjectItem[]>([]);
+  const [filter, setFilter] = useState<"all" | "active" | "archived">("all");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "archived">("all");
   const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function loadProjects() {
+    setLoading(true);
+    setError(null);
     try {
-      const data = await apiRequest<{ projects: Project[] }>("/projects");
-      setProjects(data.projects);
+      const data = await apiRequest<{ projects: ProjectItem[] }>("/projects");
+      setProjects(data.projects ?? []);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         router.replace("/login");
         return;
       }
-      setError(err instanceof ApiError ? err.message : "Gagal memuat proyek.");
+      setError(
+        err instanceof ApiError ? err.message : "Gagal memuat daftar proyek."
+      );
     } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => {
+    if (!router.isReady) return;
     if (!getToken()) {
       router.replace("/login");
       return;
     }
     loadProjects();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [router.isReady]);
 
   async function handleCreate(e: FormEvent) {
     e.preventDefault();
+    if (!name.trim()) return;
+    setCreating(true);
     setError(null);
-    setSubmitting(true);
     try {
-      await apiRequest<{ project: Project }>("/projects", {
+      const data = await apiRequest<{ project: ProjectItem }>("/projects", {
         method: "POST",
-        body: JSON.stringify({ name, description: description || null }),
+        body: JSON.stringify({
+          name: name.trim(),
+          description: description.trim() || undefined,
+        }),
       });
       setName("");
       setDescription("");
-      await loadProjects();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Gagal membuat proyek.");
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function handleToggleArchive(project: Project) {
-    setError(null);
-    const nextStatus = project.status === "archived" ? "active" : "archived";
-    try {
-      const data = await apiRequest<{ project: Project }>(`/projects/${project.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      setProjects((prev) =>
-        prev.map((p) => (p.id === project.id ? data.project : p))
-      );
+      if (data.project) {
+        setProjects((prev) => [data.project, ...prev]);
+      } else {
+        await loadProjects();
+      }
     } catch (err) {
       setError(
-        err instanceof ApiError ? err.message : "Gagal memperbarui status proyek."
+        err instanceof ApiError ? err.message : "Gagal membuat proyek baru."
       );
+    } finally {
+      setCreating(false);
     }
   }
 
-  async function handleDelete(projectId: string) {
-    setError(null);
-    try {
-      await apiRequest<void>(`/projects/${projectId}`, { method: "DELETE" });
-      setProjects((prev) => prev.filter((p) => p.id !== projectId));
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Gagal menghapus proyek.");
-    }
-  }
-
-  const filteredProjects = projects.filter((p) =>
-    statusFilter === "all" ? true : p.status === statusFilter
-  );
+  const visibleProjects = projects.filter((p) => {
+    if (filter === "all") return true;
+    return p.status?.toLowerCase() === filter;
+  });
 
   return (
-    <main className="min-h-screen bg-zinc-950 text-zinc-100 p-6 md:p-8 max-w-5xl mx-auto">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-        <div>
-          <Link href="/dashboard" className="text-xs text-zinc-400 hover:text-zinc-200">
-            ← Dashboard
-          </Link>
-          <h1 className="text-xl font-semibold mt-1">Projects</h1>
-        </div>
-        <div className="flex items-center gap-2 text-xs">
-          {(["all", "active", "archived"] as const).map((status) => (
-            <button
-              key={status}
-              type="button"
-              onClick={() => setStatusFilter(status)}
-              className={`rounded-md border px-3 py-1.5 capitalize transition ${
-                statusFilter === status
-                  ? "border-emerald-500 bg-emerald-500/10 text-emerald-300"
-                  : "border-zinc-800 text-zinc-400 hover:text-zinc-200"
-              }`}
-            >
-              {status === "all" ? "Semua" : status}
-            </button>
-          ))}
-        </div>
-      </div>
+    <AppShell title="Projects">
+      <div className="space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-semibold text-white">Projects</h2>
+            <p className="text-xs text-neutral-400 mt-1">
+              Kelola proyek, unggah arsip ZIP, dan pantau status analisis.
+            </p>
+          </div>
 
-      {error && (
-        <div className="mb-4 rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-sm text-red-300">
-          {error}
+          {/* Filter Tab gaya Vercel */}
+          <div className="inline-flex rounded-md border border-neutral-800 bg-[#0a0a0a] p-0.5 self-start">
+            {(
+              [
+                { key: "all", label: "Semua" },
+                { key: "active", label: "Active" },
+                { key: "archived", label: "Archived" },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setFilter(tab.key)}
+                className={`rounded px-3 py-1 text-xs font-medium transition ${
+                  filter === tab.key
+                    ? "bg-white text-black"
+                    : "text-neutral-400 hover:text-white"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
         </div>
-      )}
 
-      <form
-        onSubmit={handleCreate}
-        className="mb-8 rounded-lg border border-zinc-800 bg-zinc-900/50 p-4 space-y-3"
-      >
-        <h2 className="text-sm font-medium text-zinc-200">Buat Proyek Baru</h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <input
-            type="text"
-            required
-            maxLength={150}
-            placeholder="Nama proyek"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-emerald-500 focus:outline-none"
-          />
-          <input
-            type="text"
-            placeholder="Deskripsi singkat (opsional)"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            className="rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-emerald-500 focus:outline-none"
-          />
-        </div>
-        <button
-          type="submit"
-          disabled={submitting}
-          className="rounded-md bg-emerald-500 px-4 py-2 text-sm font-medium text-zinc-950 hover:bg-emerald-400 disabled:opacity-50 transition"
+        {/* Form Buat Proyek Baru */}
+        <form
+          onSubmit={handleCreate}
+          className="rounded-lg border border-neutral-800 bg-[#0a0a0a] p-5 space-y-4"
         >
-          {submitting ? "Menyimpan..." : "Tambah Proyek"}
-        </button>
-      </form>
-
-      {loading ? (
-        <p className="text-sm text-zinc-400">Memuat daftar proyek...</p>
-      ) : filteredProjects.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-zinc-800 p-8 text-center text-sm text-zinc-400">
-          {projects.length === 0
-            ? "Belum ada proyek. Buat proyek pertama untuk mulai mengunggah ZIP."
-            : "Tidak ada proyek dengan status tersebut."}
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {filteredProjects.map((project) => (
-            <div
-              key={project.id}
-              className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          <h3 className="text-sm font-medium text-white">Buat Proyek Baru</h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input
+              type="text"
+              required
+              placeholder="Nama proyek"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="h-9 rounded-md border border-neutral-800 bg-black px-3 text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-neutral-600 focus:outline-none"
+            />
+            <input
+              type="text"
+              placeholder="Deskripsi singkat (opsional)"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className="h-9 rounded-md border border-neutral-800 bg-black px-3 text-xs text-neutral-100 placeholder:text-neutral-500 focus:border-neutral-600 focus:outline-none"
+            />
+          </div>
+          <div>
+            <button
+              type="submit"
+              disabled={creating}
+              className="h-8 rounded-md bg-white px-4 text-xs font-medium text-black hover:bg-neutral-200 disabled:opacity-50 transition"
             >
-              <div className="min-w-0">
+              {creating ? "Menyimpan..." : "Tambah Proyek"}
+            </button>
+          </div>
+        </form>
+
+        {error && (
+          <div className="rounded-md border border-red-900/70 bg-red-950/40 px-3 py-2 text-xs text-red-300">
+            {error}
+          </div>
+        )}
+
+        {loading ? (
+          <p className="text-xs text-neutral-500">Memuat proyek...</p>
+        ) : visibleProjects.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-neutral-800 bg-[#0a0a0a] p-10 text-center text-xs text-neutral-500">
+            Belum ada proyek. Buat proyek pertama untuk mulai mengunggah ZIP.
+          </div>
+        ) : (
+          <div className="rounded-lg border border-neutral-800 bg-[#0a0a0a] divide-y divide-neutral-800/80 overflow-hidden">
+            {visibleProjects.map((project) => (
+              <div
+                key={project.id}
+                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-neutral-900/40 transition"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <Link
+                      href={`/projects/${project.id}`}
+                      className="text-sm font-medium text-white hover:underline truncate"
+                    >
+                      {project.name}
+                    </Link>
+                    <span className="rounded border border-neutral-800 bg-black px-1.5 py-0.5 text-[10px] text-neutral-400 capitalize">
+                      {project.status}
+                    </span>
+                  </div>
+                  {project.description && (
+                    <p className="text-xs text-neutral-400 mt-1 truncate">
+                      {project.description}
+                    </p>
+                  )}
+                </div>
+
                 <Link
                   href={`/projects/${project.id}`}
-                  className="font-medium text-zinc-100 hover:text-emerald-400 transition"
+                  className="h-8 inline-flex items-center rounded-md border border-neutral-800 bg-black px-3 text-xs text-neutral-200 hover:border-neutral-600 hover:text-white transition shrink-0"
                 >
-                  {project.name}
+                  Buka Proyek
                 </Link>
-                {project.description && (
-                  <p className="text-sm text-zinc-400 mt-0.5 truncate">{project.description}</p>
-                )}
-                <p className="text-xs text-zinc-500 mt-1 tabular-nums">
-                  Status: {project.status} · Ukuran: {formatBytes(project.size_bytes)}
-                </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <Link
-                  href={`/projects/${project.id}`}
-                  className="rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:bg-zinc-800 transition"
-                >
-                  Detail
-                </Link>
-                <button
-                  type="button"
-                  onClick={() => handleToggleArchive(project)}
-                  className="rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800 transition"
-                >
-                  {project.status === "archived" ? "Aktifkan" : "Arsipkan"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDelete(project.id)}
-                  className="rounded-md border border-red-900/60 px-3 py-1.5 text-sm text-red-300 hover:bg-red-950/50 transition"
-                >
-                  Hapus
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </main>
+            ))}
+          </div>
+        )}
+      </div>
+    </AppShell>
   );
 }
