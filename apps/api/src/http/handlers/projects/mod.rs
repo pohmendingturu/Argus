@@ -42,6 +42,76 @@ pub struct ProjectResponse {
     pub updated_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Serialize, sqlx::FromRow)]
+struct ProjectScanConfigRow {
+    enable_security_analysis: bool,
+    enable_code_quality: bool,
+    enable_secret_detection: bool,
+    enable_dependency_analysis: bool,
+    default_severity_filter: String,
+    excluded_paths: Value,
+    scan_timeout_seconds: i32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ProjectScanConfigPayload {
+    pub enable_security_analysis: bool,
+    pub enable_code_quality: bool,
+    pub enable_secret_detection: bool,
+    pub enable_dependency_analysis: bool,
+    pub default_severity_filter: String,
+    pub excluded_paths: Vec<String>,
+    pub scan_timeout_seconds: i32,
+}
+
+fn default_excluded_paths() -> Vec<String> {
+    vec![
+        "node_modules/".to_string(),
+        "vendor/".to_string(),
+        "dist/".to_string(),
+        "build/".to_string(),
+        "coverage/".to_string(),
+        ".git/".to_string(),
+    ]
+}
+
+impl Default for ProjectScanConfigPayload {
+    fn default() -> Self {
+        Self {
+            enable_security_analysis: true,
+            enable_code_quality: true,
+            enable_secret_detection: true,
+            enable_dependency_analysis: true,
+            default_severity_filter: "all".to_string(),
+            excluded_paths: default_excluded_paths(),
+            scan_timeout_seconds: 300,
+        }
+    }
+}
+
+fn validate_excluded_paths(paths: &[String]) -> Result<Vec<String>, &'static str> {
+    if paths.len() > 50 {
+        return Err("Maximum 50 excluded paths allowed");
+    }
+    let mut cleaned: Vec<String> = Vec::new();
+    for raw in paths {
+        let p = raw.trim();
+        if p.is_empty() {
+            continue;
+        }
+        if p.len() > 120 {
+            return Err("Each excluded path must be at most 120 characters");
+        }
+        if p.contains("..") || p.starts_with('/') || p.contains('\0') {
+            return Err("Excluded paths must be relative and cannot contain '..'");
+        }
+        if !cleaned.iter().any(|existing| existing == p) {
+            cleaned.push(p.to_string());
+        }
+    }
+    Ok(cleaned)
+}
+
 pub async fn list_projects(
     auth_user: AuthUser,
     State(state): State<AppState>,
@@ -66,7 +136,8 @@ pub async fn list_projects(
     .bind(auth_user.id)
     .fetch_all(pool)
     .await
-    .map_err(|_| {
+    .map_err(|err| {
+        eprintln!("[projects::list_projects] DB error: {err:?}");
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "message": "Failed to fetch projects" })),
@@ -116,7 +187,8 @@ pub async fn create_project(
     .bind(description)
     .fetch_one(pool)
     .await
-    .map_err(|_| {
+    .map_err(|err| {
+        eprintln!("[projects::create_project] DB error: {err:?}");
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "message": "Failed to create project" })),
@@ -151,7 +223,8 @@ pub async fn get_project(
     .bind(auth_user.id)
     .fetch_optional(pool)
     .await
-    .map_err(|_| {
+    .map_err(|err| {
+        eprintln!("[projects::get_project] DB error: {err:?}");
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "message": "Failed to fetch project" })),
@@ -234,7 +307,8 @@ pub async fn update_project(
     .bind(auth_user.id)
     .fetch_optional(pool)
     .await
-    .map_err(|_| {
+    .map_err(|err| {
+        eprintln!("[projects::update_project] DB error: {err:?}");
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "message": "Failed to update project" })),
@@ -267,7 +341,8 @@ pub async fn delete_project(
         .bind(auth_user.id)
         .execute(pool)
         .await
-        .map_err(|_| {
+        .map_err(|err| {
+            eprintln!("[projects::delete_project] DB error: {err:?}");
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "message": "Failed to delete project" })),
@@ -282,6 +357,204 @@ pub async fn delete_project(
     }
 
     Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn get_project_scan_config(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    Path(project_id): Path<Uuid>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let pool = state.db.as_ref().ok_or_else(|| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "message": "Database is not connected" })),
+        )
+    })?;
+
+    let exists = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM projects WHERE id = $1 AND user_id = $2",
+    )
+    .bind(project_id)
+    .bind(auth_user.id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|err| {
+        eprintln!("[projects::get_project_scan_config] ownership check error: {err:?}");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "message": "Database error" })),
+        )
+    })?;
+
+    if exists.is_none() {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "message": "Project not found" })),
+        ));
+    }
+
+    let row = sqlx::query_as::<_, ProjectScanConfigRow>(
+        r#"
+        SELECT enable_security_analysis, enable_code_quality, enable_secret_detection,
+               enable_dependency_analysis, default_severity_filter, excluded_paths,
+               scan_timeout_seconds
+        FROM project_scan_configs
+        WHERE project_id = $1
+        "#,
+    )
+    .bind(project_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|err| {
+        eprintln!("[projects::get_project_scan_config] DB error: {err:?}");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "message": "Failed to fetch project scan configuration" })),
+        )
+    })?;
+
+    let config = match row {
+        Some(r) => ProjectScanConfigPayload {
+            enable_security_analysis: r.enable_security_analysis,
+            enable_code_quality: r.enable_code_quality,
+            enable_secret_detection: r.enable_secret_detection,
+            enable_dependency_analysis: r.enable_dependency_analysis,
+            default_severity_filter: r.default_severity_filter,
+            excluded_paths: serde_json::from_value(r.excluded_paths)
+                .unwrap_or_else(|_| default_excluded_paths()),
+            scan_timeout_seconds: r.scan_timeout_seconds,
+        },
+        None => ProjectScanConfigPayload::default(),
+    };
+
+    Ok(Json(json!({ "scan_config": config })))
+}
+
+pub async fn update_project_scan_config(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    Path(project_id): Path<Uuid>,
+    Json(payload): Json<ProjectScanConfigPayload>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    if !payload.enable_security_analysis
+        && !payload.enable_code_quality
+        && !payload.enable_secret_detection
+        && !payload.enable_dependency_analysis
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "message": "At least one analysis module must be enabled" })),
+        ));
+    }
+
+    let severity = payload.default_severity_filter.trim().to_lowercase();
+    if !matches!(
+        severity.as_str(),
+        "all" | "critical" | "high" | "medium" | "low"
+    ) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "message": "Invalid default severity filter" })),
+        ));
+    }
+
+    if !(60..=600).contains(&payload.scan_timeout_seconds) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "message": "Scan timeout must be between 60 and 600 seconds" })),
+        ));
+    }
+
+    let cleaned_paths = validate_excluded_paths(&payload.excluded_paths).map_err(|msg| {
+        (StatusCode::BAD_REQUEST, Json(json!({ "message": msg })))
+    })?;
+    let paths_json = json!(cleaned_paths);
+
+    let pool = state.db.as_ref().ok_or_else(|| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "message": "Database is not connected" })),
+        )
+    })?;
+
+    let exists = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM projects WHERE id = $1 AND user_id = $2",
+    )
+    .bind(project_id)
+    .bind(auth_user.id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|err| {
+        eprintln!("[projects::update_project_scan_config] ownership check error: {err:?}");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "message": "Database error" })),
+        )
+    })?;
+
+    if exists.is_none() {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "message": "Project not found" })),
+        ));
+    }
+
+    sqlx::query(
+        r#"
+        INSERT INTO project_scan_configs (
+            project_id, enable_security_analysis, enable_code_quality,
+            enable_secret_detection, enable_dependency_analysis,
+            default_severity_filter, excluded_paths, scan_timeout_seconds, updated_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+        ON CONFLICT (project_id) DO UPDATE SET
+            enable_security_analysis = EXCLUDED.enable_security_analysis,
+            enable_code_quality = EXCLUDED.enable_code_quality,
+            enable_secret_detection = EXCLUDED.enable_secret_detection,
+            enable_dependency_analysis = EXCLUDED.enable_dependency_analysis,
+            default_severity_filter = EXCLUDED.default_severity_filter,
+            excluded_paths = EXCLUDED.excluded_paths,
+            scan_timeout_seconds = EXCLUDED.scan_timeout_seconds,
+            updated_at = NOW()
+        "#,
+    )
+    .bind(project_id)
+    .bind(payload.enable_security_analysis)
+    .bind(payload.enable_code_quality)
+    .bind(payload.enable_secret_detection)
+    .bind(payload.enable_dependency_analysis)
+    .bind(&severity)
+    .bind(&paths_json)
+    .bind(payload.scan_timeout_seconds)
+    .execute(pool)
+    .await
+    .map_err(|err| {
+        eprintln!("[projects::update_project_scan_config] DB error: {err:?}");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "message": "Failed to save project scan configuration" })),
+        )
+    })?;
+
+    let _ = sqlx::query(
+        "UPDATE projects SET updated_at = NOW() WHERE id = $1 AND user_id = $2",
+    )
+    .bind(project_id)
+    .bind(auth_user.id)
+    .execute(pool)
+    .await;
+
+    Ok(Json(json!({
+        "scan_config": ProjectScanConfigPayload {
+            enable_security_analysis: payload.enable_security_analysis,
+            enable_code_quality: payload.enable_code_quality,
+            enable_secret_detection: payload.enable_secret_detection,
+            enable_dependency_analysis: payload.enable_dependency_analysis,
+            default_severity_filter: severity,
+            excluded_paths: cleaned_paths,
+            scan_timeout_seconds: payload.scan_timeout_seconds,
+        }
+    })))
 }
 
 pub async fn upload_project_zip(
@@ -304,7 +577,8 @@ pub async fn upload_project_zip(
     .bind(auth_user.id)
     .fetch_optional(pool)
     .await
-    .map_err(|_| {
+    .map_err(|err| {
+        eprintln!("[projects::upload_project_zip] ownership check error: {err:?}");
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "message": "Database error" })),
@@ -379,7 +653,8 @@ pub async fn upload_project_zip(
         .bind(project_id)
         .execute(pool)
         .await
-        .map_err(|_| {
+        .map_err(|err| {
+            eprintln!("[projects::upload_project_zip] DB error: {err:?}");
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "message": "Failed to update project size" })),

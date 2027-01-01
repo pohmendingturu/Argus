@@ -22,13 +22,32 @@ pub struct ScanResponse {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Serialize, sqlx::FromRow)]
+#[derive(Debug, sqlx::FromRow)]
+struct ScanSummaryRow {
+    pub total_findings: i32,
+    pub critical_count: i32,
+    pub high_count: i32,
+    pub medium_count: i32,
+    pub low_count: i32,
+}
+
+#[derive(Debug, Serialize)]
 pub struct ScanSummaryResponse {
     pub total_findings: i32,
     pub critical_count: i32,
     pub high_count: i32,
     pub medium_count: i32,
     pub low_count: i32,
+    pub security_score: Option<f64>,
+}
+
+fn compute_security_score(row: &ScanSummaryRow) -> f64 {
+    let penalty = (row.critical_count.max(0) as f64) * 2.5
+        + (row.high_count.max(0) as f64) * 1.0
+        + (row.medium_count.max(0) as f64) * 0.4
+        + (row.low_count.max(0) as f64) * 0.1;
+    let raw = (10.0 - penalty).max(0.0);
+    (raw * 10.0).round() / 10.0
 }
 
 pub async fn create_scan(
@@ -194,7 +213,7 @@ pub async fn get_scan(
         )
     })?;
 
-    let summary = sqlx::query_as::<_, ScanSummaryResponse>(
+    let summary_row = sqlx::query_as::<_, ScanSummaryRow>(
         r#"
         SELECT total_findings, critical_count, high_count, medium_count, low_count
         FROM scan_summaries
@@ -210,6 +229,20 @@ pub async fn get_scan(
             Json(json!({ "message": "Failed to fetch scan summary" })),
         )
     })?;
+
+    let is_completed = scan.status.eq_ignore_ascii_case("completed");
+    let summary = summary_row.map(|row| ScanSummaryResponse {
+        security_score: if is_completed {
+            Some(compute_security_score(&row))
+        } else {
+            None
+        },
+        total_findings: row.total_findings,
+        critical_count: row.critical_count,
+        high_count: row.high_count,
+        medium_count: row.medium_count,
+        low_count: row.low_count,
+    });
 
     Ok(Json(json!({
         "scan": scan,

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import {
@@ -9,7 +9,10 @@ import {
   Download,
   FileJson,
   FileWarning,
+  Info,
+  Search,
   ShieldAlert,
+  Wrench,
 } from "lucide-react";
 import { apiRequest, ApiError } from "@/lib/api";
 import { getToken } from "@/lib/auth";
@@ -75,6 +78,8 @@ interface ReportPayload {
   }[];
 }
 
+type DetailTab = "findings" | "scanners" | "metadata";
+
 const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_BASE_URL ||
   process.env.NEXT_PUBLIC_API_URL ||
@@ -93,24 +98,40 @@ function formatBytes(bytes: number): string {
 }
 
 function formatDuration(ms: number | null): string {
-  if (ms === null || ms === undefined || ms < 0) return "N/A";
+  if (ms === null || ms === undefined || ms < 0) return "—";
   if (ms < 1000) return `${ms}ms`;
   return `${(ms / 1000).toFixed(2)}s`;
+}
+
+function formatDateTime(value: string | null): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 function formatCategoryLabel(category: string): string {
   switch (category.toLowerCase()) {
     case "security":
-      return "Security Analysis";
+      return "Security";
     case "quality":
     case "code_quality":
       return "Code Quality";
     case "secret":
     case "secrets":
-      return "Secret Detection";
+      return "Secrets";
     case "dependency":
     case "dependencies":
-      return "Dependency Analysis";
+      return "Dependencies";
+    case "structure":
+    case "project_structure":
+      return "Project Structure";
     default:
       return category;
   }
@@ -119,15 +140,30 @@ function formatCategoryLabel(category: string): string {
 function severityBadgeClass(severity: string): string {
   switch (severity.toLowerCase()) {
     case "critical":
-      return "border-red-900/80 bg-red-950/50 text-red-300";
+      return "border-red-900/80 bg-red-950/60 text-red-300";
     case "high":
-      return "border-orange-900/80 bg-orange-950/50 text-orange-300";
+      return "border-orange-900/80 bg-orange-950/60 text-orange-300";
     case "medium":
-      return "border-yellow-900/80 bg-yellow-950/50 text-yellow-300";
+      return "border-yellow-900/80 bg-yellow-950/60 text-yellow-300";
     case "low":
-      return "border-blue-900/80 bg-blue-950/50 text-blue-300";
+      return "border-blue-900/80 bg-blue-950/60 text-blue-300";
     default:
       return "border-zinc-800 bg-zinc-900 text-zinc-300";
+  }
+}
+
+function statusBadgeClass(status: string): string {
+  switch (status.toLowerCase()) {
+    case "completed":
+      return "border-emerald-900/70 bg-emerald-950/40 text-emerald-300";
+    case "running":
+      return "border-sky-900/70 bg-sky-950/40 text-sky-300";
+    case "queued":
+      return "border-yellow-900/70 bg-yellow-950/40 text-yellow-300";
+    case "failed":
+      return "border-red-900/80 bg-red-950/40 text-red-300";
+    default:
+      return "border-zinc-800 bg-zinc-900 text-zinc-400";
   }
 }
 
@@ -142,7 +178,12 @@ export default function ReportDetailPage() {
   const [exportError, setExportError] = useState<string | null>(null);
   const [exporting, setExporting] = useState<"json" | "pdf" | null>(null);
 
-  async function loadReport() {
+  const [activeTab, setActiveTab] = useState<DetailTab>("findings");
+  const [findingSearch, setFindingSearch] = useState("");
+  const [severityFilter, setSeverityFilter] = useState("all");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+
+  const loadReport = useCallback(async () => {
     if (!scanId) return;
     setLoading(true);
     setError(null);
@@ -160,12 +201,12 @@ export default function ReportDetailPage() {
       setError(
         err instanceof ApiError
           ? err.message
-          : "Gagal memuat detail laporan analisis."
+          : "Failed to load analysis report."
       );
     } finally {
       setLoading(false);
     }
-  }
+  }, [scanId, router]);
 
   useEffect(() => {
     if (!router.isReady) return;
@@ -174,8 +215,7 @@ export default function ReportDetailPage() {
       return;
     }
     if (scanId) loadReport();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router.isReady, scanId]);
+  }, [router.isReady, scanId, router, loadReport]);
 
   async function handleExport(format: "json" | "pdf") {
     if (!scanId) return;
@@ -198,7 +238,7 @@ export default function ReportDetailPage() {
       );
 
       if (!response.ok) {
-        let message = `Gagal mengekspor laporan (${response.status})`;
+        let message = `Failed to export report (${response.status})`;
         try {
           const data = await response.json();
           if (typeof data?.message === "string") message = data.message;
@@ -221,7 +261,7 @@ export default function ReportDetailPage() {
       setExportError(
         err instanceof Error
           ? err.message
-          : "Terjadi kesalahan saat mengekspor laporan."
+          : "An unexpected error occurred while exporting the report."
       );
     } finally {
       setExporting(null);
@@ -231,24 +271,28 @@ export default function ReportDetailPage() {
   const totalFindings = report?.summary.total_findings ?? 0;
   const severityRows = [
     {
+      key: "critical",
       label: "Critical",
       count: report?.summary.critical_count ?? 0,
       barClass: "bg-red-500",
       textClass: "text-red-400",
     },
     {
+      key: "high",
       label: "High",
       count: report?.summary.high_count ?? 0,
       barClass: "bg-orange-500",
       textClass: "text-orange-400",
     },
     {
+      key: "medium",
       label: "Medium",
       count: report?.summary.medium_count ?? 0,
       barClass: "bg-yellow-500",
       textClass: "text-yellow-400",
     },
     {
+      key: "low",
       label: "Low",
       count: report?.summary.low_count ?? 0,
       barClass: "bg-blue-500",
@@ -256,50 +300,88 @@ export default function ReportDetailPage() {
     },
   ];
 
+  const categoriesWithData = useMemo(() => {
+    return (report?.by_category ?? []).filter((c) => c.count > 0);
+  }, [report?.by_category]);
+
+  const filteredFindings = useMemo(() => {
+    const q = findingSearch.trim().toLowerCase();
+    return (report?.findings ?? []).filter((item) => {
+      if (
+        severityFilter !== "all" &&
+        item.severity.toLowerCase() !== severityFilter
+      ) {
+        return false;
+      }
+      if (
+        categoryFilter !== "all" &&
+        item.category.toLowerCase() !== categoryFilter.toLowerCase()
+      ) {
+        return false;
+      }
+      if (q) {
+        const hay = `${item.title} ${item.rule_id} ${item.file} ${item.source}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [report?.findings, findingSearch, severityFilter, categoryFilter]);
+
+  const isCompleted = report?.scan.status.toLowerCase() === "completed";
   const isProcessing =
-    report?.scan.status === "queued" || report?.scan.status === "running";
-  const isFailed = report?.scan.status === "failed";
+    report?.scan.status.toLowerCase() === "queued" ||
+    report?.scan.status.toLowerCase() === "running";
+  const isFailed = report?.scan.status.toLowerCase() === "failed";
 
   return (
-    <AppShell title="Report Detail">
+    <AppShell title="Report Detail" action={<></>}>
       <div className="space-y-6">
-        {/* Top Navigation & Export Buttons */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-1">
+        {/* A. Report Header */}
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+          <div className="space-y-1.5 min-w-0">
             <Link
               href="/reports"
               className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-white transition"
             >
               <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.5} />
-              <span>Kembali ke Reports</span>
+              <span>Back to Reports</span>
             </Link>
-            <h2 className="text-lg font-semibold text-white">
-              {report?.scan.project_name || "Report Detail"}
-            </h2>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-xl font-semibold tracking-tight text-white truncate">
+                {report?.scan.project_name || "Report Detail"}
+              </h1>
+              {report && (
+                <span
+                  className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10px] capitalize ${statusBadgeClass(
+                    report.scan.status
+                  )}`}
+                >
+                  {report.scan.status}
+                </span>
+              )}
+            </div>
             {scanId && (
               <p className="text-[11px] font-mono text-zinc-500">
-                Scan ID: {scanId}
+                Report ID / Scan ID: {scanId}
               </p>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              disabled={!report || exporting !== null}
+              disabled={!report || !isCompleted || exporting !== null}
               onClick={() => handleExport("json")}
-              className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 text-xs font-medium text-zinc-100 hover:border-zinc-500 disabled:opacity-50 transition"
+              className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-3.5 text-xs font-medium text-zinc-100 hover:border-zinc-600 disabled:opacity-40 transition"
             >
               <FileJson className="h-3.5 w-3.5" strokeWidth={1.5} />
-              <span>
-                {exporting === "json" ? "Exporting..." : "Export JSON"}
-              </span>
+              <span>{exporting === "json" ? "Exporting..." : "Export JSON"}</span>
             </button>
             <button
               type="button"
-              disabled={!report || exporting !== null}
+              disabled={!report || !isCompleted || exporting !== null}
               onClick={() => handleExport("pdf")}
-              className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-50 transition"
+              className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-40 transition"
             >
               <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
               <span>{exporting === "pdf" ? "Generating..." : "Export PDF"}</span>
@@ -309,235 +391,150 @@ export default function ReportDetailPage() {
 
         {/* Export Error */}
         {exportError && (
-          <div className="flex items-start justify-between gap-3 rounded-xl border border-red-900/80 bg-red-950/40 px-4 py-3 text-xs text-red-200">
+          <div className="flex items-start justify-between gap-3 rounded-xl border border-red-900/80 bg-red-950/30 px-4 py-3 text-xs text-red-200">
             <div className="flex items-start gap-2.5">
               <AlertCircle className="h-4 w-4 shrink-0 text-red-400 mt-0.5" />
-              <span>Export gagal: {exportError}</span>
+              <span>Export failed: {exportError}</span>
             </div>
             <button
               type="button"
               onClick={() => setExportError(null)}
               className="text-[11px] text-zinc-400 hover:text-white transition"
             >
-              Tutup
+              Dismiss
             </button>
           </div>
         )}
 
         {loading ? (
           <div className="space-y-4">
-            <div className="h-40 rounded-2xl border border-zinc-800 bg-zinc-950 animate-pulse" />
-            <div className="h-56 rounded-2xl border border-zinc-800 bg-zinc-950 animate-pulse" />
+            <div className="grid grid-cols-1 lg:grid-cols-4 gap-3">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="h-32 rounded-xl border border-zinc-800 bg-zinc-950 animate-pulse"
+                />
+              ))}
+            </div>
+            <div className="h-64 rounded-xl border border-zinc-800 bg-zinc-950 animate-pulse" />
           </div>
         ) : error || !report ? (
-          <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-950 p-12 text-center space-y-2">
+          <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-950 p-12 text-center space-y-2">
             <FileWarning
               className="h-7 w-7 text-zinc-500 mx-auto"
               strokeWidth={1.5}
             />
             <p className="text-sm font-medium text-white">
-              Data laporan tidak tersedia
+              Report not available
             </p>
             <p className="text-xs text-zinc-500">
-              {error || "Laporan scan ini tidak ditemukan atau belum tersedia."}
+              {error || "This scan report does not exist or cannot be accessed."}
             </p>
           </div>
         ) : (
           <>
-            {/* Status Notice if processing or failed */}
+            {/* Status Notices */}
             {isProcessing && (
               <div className="flex items-start gap-2.5 rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3 text-xs text-zinc-200">
                 <Clock className="h-4 w-4 shrink-0 text-zinc-300 mt-0.5" />
                 <span>
-                  Laporan sedang diproses (status:{" "}
-                  <strong className="uppercase">{report.scan.status}</strong>).
-                  Data temuan akan lengkap setelah analisis selesai.
+                  This scan is still{" "}
+                  <strong className="uppercase">{report.scan.status}</strong>.
+                  Analysis results and exports will be finalized once scanning
+                  completes.
                 </span>
               </div>
             )}
             {isFailed && (
-              <div className="flex items-start gap-2.5 rounded-xl border border-red-900/80 bg-red-950/40 px-4 py-3 text-xs text-red-200">
+              <div className="flex items-start gap-2.5 rounded-xl border border-red-900/80 bg-red-950/30 px-4 py-3 text-xs text-red-200">
                 <ShieldAlert className="h-4 w-4 shrink-0 text-red-400 mt-0.5" />
                 <span>
-                  Scan gagal dijalankan.{" "}
+                  This scan failed and is not a complete analysis report.{" "}
                   {report.scan.error_message ||
-                    "Periksa kembali struktur arsip proyek atau log worker."}
+                    "Check your archive structure or worker logs."}
                 </span>
               </div>
             )}
 
-            {/* A. Project Information & B. Scan Information */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              <section className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 sm:p-6 space-y-4">
-                <div className="pb-3 border-b border-zinc-800/80">
-                  <h3 className="text-sm font-semibold text-white">
-                    A. Project Information
-                  </h3>
+            {/* B/C/D. Inspectiv-inspired Executive Strip */}
+            <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+              {/* Total Findings + Mini Stacked Distribution */}
+              <div className="rounded-xl border border-zinc-800/90 bg-zinc-950 p-4 flex flex-col justify-between gap-4">
+                <div>
+                  <p className="text-[11px] text-zinc-400">Total Findings</p>
+                  <p className="text-3xl font-semibold text-white tabular-nums mt-1">
+                    {totalFindings}
+                  </p>
                 </div>
-                <dl className="grid grid-cols-2 gap-y-3 gap-x-4 text-xs">
-                  <div>
-                    <dt className="text-zinc-500">Project Name</dt>
-                    <dd className="text-zinc-100 font-medium mt-0.5">
-                      {report.project?.name || report.scan.project_name}
-                    </dd>
+                <div className="space-y-1.5">
+                  <div className="h-3 w-full rounded bg-zinc-900 overflow-hidden flex">
+                    {severityRows.map((row) => {
+                      const pct =
+                        totalFindings > 0
+                          ? (row.count / totalFindings) * 100
+                          : 0;
+                      if (pct === 0) return null;
+                      return (
+                        <div
+                          key={row.key}
+                          className={row.barClass}
+                          style={{ width: `${pct}%` }}
+                          title={`${row.label}: ${row.count}`}
+                        />
+                      );
+                    })}
                   </div>
-                  <div>
-                    <dt className="text-zinc-500">Project ID</dt>
-                    <dd className="text-zinc-300 font-mono text-[11px] mt-0.5 truncate">
-                      {report.project?.id || report.scan.project_id}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-zinc-500">Programming Languages</dt>
-                    <dd className="text-zinc-200 mt-0.5">
-                      {(report.project?.languages?.length ?? 0) > 0
-                        ? report.project!.languages.join(", ")
-                        : "Tidak terdeteksi"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-zinc-500">Frameworks</dt>
-                    <dd className="text-zinc-200 mt-0.5">
-                      {(report.project?.frameworks?.length ?? 0) > 0
-                        ? report.project!.frameworks.join(", ")
-                        : "Tidak terdeteksi"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-zinc-500">Total Files</dt>
-                    <dd className="text-zinc-100 tabular-nums mt-0.5">
-                      {report.project?.total_files ?? 0}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-zinc-500">Total Directories</dt>
-                    <dd className="text-zinc-100 tabular-nums mt-0.5">
-                      {report.project?.total_dirs ?? 0}
-                    </dd>
-                  </div>
-                  <div className="col-span-2">
-                    <dt className="text-zinc-500">Project Size</dt>
-                    <dd className="text-zinc-100 tabular-nums mt-0.5">
-                      {formatBytes(report.project?.size_bytes ?? 0)}
-                    </dd>
-                  </div>
-                </dl>
-              </section>
-
-              <section className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 sm:p-6 space-y-4">
-                <div className="pb-3 border-b border-zinc-800/80">
-                  <h3 className="text-sm font-semibold text-white">
-                    B. Scan Information
-                  </h3>
+                  <p className="text-[10px] text-zinc-500">
+                    Generated {formatDateTime(report.scan.completed_at || report.scan.created_at)}
+                  </p>
                 </div>
-                <dl className="grid grid-cols-2 gap-y-3 gap-x-4 text-xs">
-                  <div>
-                    <dt className="text-zinc-500">Scan Status</dt>
-                    <dd className="mt-1">
-                      <span className="inline-flex rounded-full bg-white px-2.5 py-0.5 text-[10px] font-semibold uppercase text-black">
-                        {report.scan.status}
-                      </span>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-zinc-500">Argus Version</dt>
-                    <dd className="text-zinc-200 font-mono mt-0.5">
-                      v{report.argus_version || "0.1.0"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-zinc-500">Start Time</dt>
-                    <dd className="text-zinc-200 tabular-nums mt-0.5">
-                      {report.scan.started_at
-                        ? new Date(report.scan.started_at).toLocaleString(
-                            "id-ID"
-                          )
-                        : "—"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-zinc-500">Completion Time</dt>
-                    <dd className="text-zinc-200 tabular-nums mt-0.5">
-                      {report.scan.completed_at
-                        ? new Date(report.scan.completed_at).toLocaleString(
-                            "id-ID"
-                          )
-                        : "—"}
-                    </dd>
-                  </div>
-                  <div className="col-span-2">
-                    <dt className="text-zinc-500">Scan Duration</dt>
-                    <dd className="text-zinc-100 tabular-nums mt-0.5">
-                      {formatDuration(report.scan.duration_ms)}
-                    </dd>
-                  </div>
-                  <div className="col-span-2 pt-2 border-t border-zinc-800/80">
-                    <dt className="text-zinc-500 mb-2">
-                      Scanner Engines, Versions & Ruleset
-                    </dt>
-                    {report.tools.length === 0 ? (
-                      <dd className="text-zinc-500">
-                        Belum ada metadata scanner yang dilaporkan worker.
-                      </dd>
-                    ) : (
-                      <div className="flex flex-wrap gap-2">
-                        {report.tools.map((tool) => (
-                          <span
-                            key={tool.tool_name}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-black px-2.5 py-1 text-[11px] font-mono text-zinc-200"
-                          >
-                            <span>{tool.tool_name}</span>
-                            <span className="text-zinc-500">
-                              {tool.tool_version
-                                ? `v${tool.tool_version}`
-                                : "v?"}
-                            </span>
-                            {tool.ruleset_version && (
-                              <span className="text-zinc-500">
-                                ({tool.ruleset_version})
-                              </span>
-                            )}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </dl>
-              </section>
-            </div>
+              </div>
 
-            {/* C. Findings Summary & D. Findings Breakdown */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              <section className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 sm:p-6 space-y-4">
-                <div className="flex items-center justify-between pb-3 border-b border-zinc-800/80">
-                  <h3 className="text-sm font-semibold text-white">
-                    C. Findings Summary
-                  </h3>
-                  <span className="text-xs text-zinc-400 tabular-nums">
-                    Total: <strong className="text-white">{totalFindings}</strong>
-                  </span>
+              {/* Critical & High Snapshot */}
+              <div className="rounded-xl border border-zinc-800/90 bg-zinc-950 p-4 flex flex-col justify-between gap-3">
+                <p className="text-[11px] text-zinc-400">High-Priority Risk</p>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <p className="text-[11px] text-red-400">Critical</p>
+                    <p className="text-2xl font-semibold text-white tabular-nums mt-0.5">
+                      {report.summary.critical_count}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-orange-400">High</p>
+                    <p className="text-2xl font-semibold text-white tabular-nums mt-0.5">
+                      {report.summary.high_count}
+                    </p>
+                  </div>
                 </div>
+                <p className="text-[10px] text-zinc-500">
+                  Medium: {report.summary.medium_count} · Low:{" "}
+                  {report.summary.low_count}
+                </p>
+              </div>
 
-                <div className="space-y-3.5">
+              {/* Severity Distribution Bars */}
+              <div className="rounded-xl border border-zinc-800/90 bg-zinc-950 p-4 space-y-2.5">
+                <p className="text-[11px] text-zinc-400">
+                  Severity Distribution
+                </p>
+                <div className="space-y-2">
                   {severityRows.map((row) => {
                     const pct =
                       totalFindings > 0
                         ? Math.round((row.count / totalFindings) * 100)
                         : 0;
                     return (
-                      <div key={row.label} className="space-y-1.5">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className={`font-medium ${row.textClass}`}>
-                            {row.label}
-                          </span>
+                      <div key={row.key} className="space-y-1">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className={row.textClass}>{row.label}</span>
                           <span className="text-zinc-300 tabular-nums">
-                            {row.count}{" "}
-                            <span className="text-zinc-500">({pct}%)</span>
+                            {row.count} ({pct}%)
                           </span>
                         </div>
-                        <div className="h-2 w-full rounded-full bg-zinc-900 overflow-hidden">
+                        <div className="h-1.5 w-full rounded-full bg-zinc-900 overflow-hidden">
                           <div
-                            className={`h-full rounded-full ${row.barClass} transition-all`}
+                            className={`h-full rounded-full ${row.barClass}`}
                             style={{ width: `${pct}%` }}
                           />
                         </div>
@@ -545,133 +542,331 @@ export default function ReportDetailPage() {
                     );
                   })}
                 </div>
-              </section>
+              </div>
 
-              <section className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 sm:p-6 space-y-4">
-                <div className="pb-3 border-b border-zinc-800/80">
-                  <h3 className="text-sm font-semibold text-white">
-                    D. Findings Breakdown
-                  </h3>
-                </div>
-
-                {report.by_category.length === 0 ? (
-                  <p className="text-xs text-zinc-500 py-4">
-                    Tidak ada temuan berdasarkan kategori untuk scan ini.
+              {/* Categories Overview (only categories with actual data) */}
+              <div className="rounded-xl border border-zinc-800/90 bg-zinc-950 p-4 space-y-2.5">
+                <p className="text-[11px] text-zinc-400">Findings by Category</p>
+                {categoriesWithData.length === 0 ? (
+                  <p className="text-xs text-zinc-500 pt-2">
+                    No category findings recorded.
                   </p>
                 ) : (
-                  <div className="divide-y divide-zinc-800/80">
-                    {report.by_category.map((cat) => (
-                      <div
-                        key={cat.category}
-                        className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                      >
-                        <div>
-                          <p className="text-xs font-medium text-zinc-100">
-                            {formatCategoryLabel(cat.category)}
-                          </p>
-                          <div className="mt-1 flex flex-wrap gap-2 text-[10px] tabular-nums">
-                            <span className="text-red-400">
-                              C: {cat.critical_count ?? 0}
+                  <div className="space-y-2">
+                    {categoriesWithData.slice(0, 4).map((cat) => {
+                      const pct =
+                        totalFindings > 0
+                          ? Math.round((cat.count / totalFindings) * 100)
+                          : 0;
+                      return (
+                        <div key={cat.category} className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="text-zinc-200 truncate">
+                              {formatCategoryLabel(cat.category)}
                             </span>
-                            <span className="text-orange-400">
-                              H: {cat.high_count ?? 0}
-                            </span>
-                            <span className="text-yellow-400">
-                              M: {cat.medium_count ?? 0}
-                            </span>
-                            <span className="text-blue-400">
-                              L: {cat.low_count ?? 0}
+                            <span className="text-zinc-400 tabular-nums">
+                              {cat.count} ({pct}%)
                             </span>
                           </div>
+                          <div className="h-1.5 w-full rounded-full bg-zinc-900 overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-zinc-400"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
                         </div>
-                        <span className="text-sm font-semibold text-white tabular-nums">
-                          {cat.count}
-                        </span>
-                      </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* Tab Bar (Inspectiv-style switcher) */}
+            <div className="grid grid-cols-3 rounded-xl border border-zinc-800 bg-zinc-950 p-1 text-xs">
+              {(
+                [
+                  {
+                    key: "findings",
+                    label: "Detailed Findings",
+                    icon: ShieldAlert,
+                    count: report.findings?.length ?? 0,
+                  },
+                  {
+                    key: "scanners",
+                    label: "Scanners",
+                    icon: Wrench,
+                    count: report.tools.length,
+                  },
+                  {
+                    key: "metadata",
+                    label: "Report Metadata",
+                    icon: Info,
+                  },
+                ] as const
+              ).map((tab) => {
+                const Icon = tab.icon;
+                const active = activeTab === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setActiveTab(tab.key)}
+                    className={`h-9 inline-flex items-center justify-center gap-2 rounded-lg transition ${
+                      active
+                        ? "bg-zinc-900 text-white font-medium border border-zinc-800"
+                        : "text-zinc-400 hover:text-zinc-200 border border-transparent"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    <span className="truncate">{tab.label}</span>
+                    {"count" in tab && (
+                      <span className="text-[10px] text-zinc-500 tabular-nums">
+                        ({tab.count})
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Tab Content */}
+            {activeTab === "findings" && (
+              <section className="space-y-4">
+                {/* Compact finding filter bar */}
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                  <div className="relative flex-1">
+                    <Search
+                      className="h-3.5 w-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                      strokeWidth={1.5}
+                    />
+                    <input
+                      type="text"
+                      value={findingSearch}
+                      onChange={(e) => setFindingSearch(e.target.value)}
+                      placeholder="Filter findings by title, rule ID, file, or scanner..."
+                      className="w-full h-9 rounded-lg border border-zinc-800 bg-zinc-950 pl-9 pr-3 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-600 focus:outline-none"
+                    />
+                  </div>
+                  <select
+                    value={severityFilter}
+                    onChange={(e) => setSeverityFilter(e.target.value)}
+                    aria-label="Filter by severity"
+                    className="h-9 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 text-xs text-zinc-200 focus:border-zinc-600 focus:outline-none"
+                  >
+                    <option value="all">All Severities</option>
+                    <option value="critical">Critical</option>
+                    <option value="high">High</option>
+                    <option value="medium">Medium</option>
+                    <option value="low">Low</option>
+                  </select>
+                  {categoriesWithData.length > 0 && (
+                    <select
+                      value={categoryFilter}
+                      onChange={(e) => setCategoryFilter(e.target.value)}
+                      aria-label="Filter by category"
+                      className="h-9 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 text-xs text-zinc-200 focus:border-zinc-600 focus:outline-none"
+                    >
+                      <option value="all">All Categories</option>
+                      {categoriesWithData.map((cat) => (
+                        <option key={cat.category} value={cat.category}>
+                          {formatCategoryLabel(cat.category)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                {filteredFindings.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-950 p-12 text-center text-xs text-zinc-500">
+                    {(report.findings?.length ?? 0) === 0
+                      ? "No findings recorded for this scan."
+                      : "No findings match the current filter."}
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {filteredFindings.map((item) => (
+                      <article
+                        key={item.id}
+                        className="rounded-xl border border-zinc-800/90 bg-zinc-950 p-4 sm:p-5 space-y-3"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                          <div className="space-y-1.5 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`inline-flex rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${severityBadgeClass(
+                                  item.severity
+                                )}`}
+                              >
+                                {item.severity}
+                              </span>
+                              <span className="inline-flex rounded-md border border-zinc-800 bg-black px-2 py-0.5 text-[10px] text-zinc-300">
+                                {formatCategoryLabel(item.category)}
+                              </span>
+                              <span className="text-[10px] font-mono text-zinc-500">
+                                {item.rule_id}
+                              </span>
+                              <span className="text-[10px] text-zinc-500">
+                                · {item.source}
+                              </span>
+                            </div>
+                            <h3 className="text-sm font-semibold text-white">
+                              {item.title}
+                            </h3>
+                            <p className="text-[11px] font-mono text-zinc-400">
+                              {item.file}
+                              {item.line ? `:${item.line}` : ""}
+                            </p>
+                          </div>
+
+                          <Link
+                            href={`/findings/${item.id}`}
+                            className="h-7 inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-black px-2.5 text-[11px] text-zinc-200 hover:border-zinc-600 hover:text-white transition shrink-0 self-start"
+                          >
+                            <span>Open Finding</span>
+                            <ArrowUpRight className="h-3 w-3" strokeWidth={1.5} />
+                          </Link>
+                        </div>
+
+                        <div className="space-y-2 text-xs">
+                          <p className="text-zinc-400 leading-relaxed">
+                            <strong className="text-zinc-200">
+                              Description:
+                            </strong>{" "}
+                            {item.description}
+                          </p>
+                          {item.evidence_masked && (
+                            <pre className="overflow-x-auto rounded-lg border border-zinc-800 bg-black p-3 text-[11px] font-mono text-zinc-300">
+                              {item.evidence_masked}
+                            </pre>
+                          )}
+                          <p className="text-zinc-300 leading-relaxed">
+                            <strong className="text-white">
+                              Recommendation:
+                            </strong>{" "}
+                            {item.recommendation}
+                          </p>
+                        </div>
+                      </article>
                     ))}
                   </div>
                 )}
               </section>
-            </div>
+            )}
 
-            {/* E. Recommendations */}
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 sm:p-6 space-y-4">
-              <div className="pb-3 border-b border-zinc-800/80">
-                <h3 className="text-sm font-semibold text-white">
-                  E. Recommendations & Findings
-                </h3>
-                <p className="text-xs text-zinc-400 mt-1">
-                  Rekomendasi perbaikan berdasarkan hasil scanner. Nilai secret
-                  disamarkan secara otomatis.
-                </p>
-              </div>
+            {activeTab === "scanners" && (
+              <section className="rounded-xl border border-zinc-800 bg-zinc-950 overflow-hidden">
+                {report.tools.length === 0 ? (
+                  <p className="p-8 text-center text-xs text-zinc-500">
+                    No scanner metadata recorded for this scan.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-zinc-800 bg-black/50 text-[10px] uppercase tracking-wider text-zinc-500">
+                          <th className="py-2.5 px-4 font-medium">Scanner</th>
+                          <th className="py-2.5 px-4 font-medium">Version</th>
+                          <th className="py-2.5 px-4 font-medium">Ruleset</th>
+                          <th className="py-2.5 px-4 font-medium">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-800/70 text-xs">
+                        {report.tools.map((tool) => (
+                          <tr key={tool.tool_name}>
+                            <td className="py-3 px-4 font-medium text-white">
+                              {tool.tool_name}
+                            </td>
+                            <td className="py-3 px-4 font-mono text-zinc-300">
+                              {tool.tool_version ? `v${tool.tool_version}` : "—"}
+                            </td>
+                            <td className="py-3 px-4 font-mono text-zinc-400">
+                              {tool.ruleset_version || "default"}
+                            </td>
+                            <td className="py-3 px-4">
+                              <span
+                                className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] capitalize ${statusBadgeClass(
+                                  tool.status
+                                )}`}
+                              >
+                                {tool.status}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            )}
 
-              {(report.findings?.length ?? 0) === 0 ? (
-                <p className="text-xs text-zinc-500 py-6 text-center">
-                  Tidak ada temuan atau rekomendasi perbaikan pada scan ini.
-                </p>
-              ) : (
-                <div className="space-y-3">
-                  {report.findings!.map((item) => (
-                    <article
-                      key={item.id}
-                      className="rounded-xl border border-zinc-800 bg-black p-4 space-y-2.5"
-                    >
-                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
-                        <div className="space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${severityBadgeClass(
-                                item.severity
-                              )}`}
-                            >
-                              {item.severity}
-                            </span>
-                            <span className="inline-flex rounded-full border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-[10px] text-zinc-300">
-                              {formatCategoryLabel(item.category)}
-                            </span>
-                            <span className="text-[10px] font-mono text-zinc-500">
-                              {item.rule_id}
-                            </span>
-                          </div>
-                          <h4 className="text-xs font-semibold text-white">
-                            {item.title}
-                          </h4>
-                          <p className="text-[11px] font-mono text-zinc-400">
-                            {item.file}
-                            {item.line ? `:${item.line}` : ""}
-                          </p>
-                        </div>
-
-                        <Link
-                          href={`/findings/${item.id}`}
-                          className="h-7 inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 text-[11px] text-zinc-200 hover:border-zinc-500 hover:text-white transition shrink-0 self-start"
-                        >
-                          <span>Finding Detail</span>
-                          <ArrowUpRight className="h-3 w-3" strokeWidth={1.5} />
-                        </Link>
-                      </div>
-
-                      <div className="space-y-1.5 text-xs">
-                        <p className="text-zinc-400 leading-relaxed">
-                          <strong className="text-zinc-200">Description:</strong>{" "}
-                          {item.description}
-                        </p>
-                        <p className="text-zinc-300 leading-relaxed">
-                          <strong className="text-white">Recommendation:</strong>{" "}
-                          {item.recommendation}
-                        </p>
-                        {item.evidence_masked && (
-                          <pre className="mt-2 overflow-x-auto rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-[11px] font-mono text-zinc-300">
-                            {item.evidence_masked}
-                          </pre>
-                        )}
-                      </div>
-                    </article>
-                  ))}
-                </div>
-              )}
-            </section>
+            {activeTab === "metadata" && (
+              <section className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 sm:p-6">
+                <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 text-xs">
+                  <div>
+                    <dt className="text-zinc-500">Project ID</dt>
+                    <dd className="text-zinc-200 font-mono text-[11px] mt-1 break-all">
+                      {report.project?.id || report.scan.project_id}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-zinc-500">Scan ID</dt>
+                    <dd className="text-zinc-200 font-mono text-[11px] mt-1 break-all">
+                      {report.scan.scan_id}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-zinc-500">Argus Version</dt>
+                    <dd className="text-zinc-200 font-mono mt-1">
+                      v{report.argus_version || "0.1.0"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-zinc-500">Started At</dt>
+                    <dd className="text-zinc-200 tabular-nums mt-1">
+                      {formatDateTime(report.scan.started_at)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-zinc-500">Completed At</dt>
+                    <dd className="text-zinc-200 tabular-nums mt-1">
+                      {formatDateTime(report.scan.completed_at)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-zinc-500">Scan Duration</dt>
+                    <dd className="text-zinc-200 tabular-nums mt-1">
+                      {formatDuration(report.scan.duration_ms)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-zinc-500">Languages</dt>
+                    <dd className="text-zinc-200 mt-1">
+                      {(report.project?.languages?.length ?? 0) > 0
+                        ? report.project!.languages.join(", ")
+                        : "Not detected"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-zinc-500">Frameworks</dt>
+                    <dd className="text-zinc-200 mt-1">
+                      {(report.project?.frameworks?.length ?? 0) > 0
+                        ? report.project!.frameworks.join(", ")
+                        : "Not detected"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-zinc-500">Files / Dirs / Size</dt>
+                    <dd className="text-zinc-200 tabular-nums mt-1">
+                      {report.project?.total_files ?? 0} files ·{" "}
+                      {report.project?.total_dirs ?? 0} dirs ·{" "}
+                      {formatBytes(report.project?.size_bytes ?? 0)}
+                    </dd>
+                  </div>
+                </dl>
+              </section>
+            )}
           </>
         )}
       </div>

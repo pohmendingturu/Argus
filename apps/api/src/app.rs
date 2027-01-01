@@ -133,6 +133,11 @@ pub fn build_app(state: AppState) -> Router {
                 .delete(projects::delete_project),
         )
         .route(
+            "/api/v1/projects/:project_id/scan-config",
+            get(projects::get_project_scan_config)
+                .patch(projects::update_project_scan_config),
+        )
+        .route(
             "/api/v1/projects/:project_id/upload",
             post(projects::upload_project_zip),
         )

@@ -9,41 +9,48 @@ import {
 import { useRouter } from "next/router";
 import {
   AlertCircle,
-  Bell,
   CheckCircle2,
   Copy,
-  Database,
   Download,
-  Info,
+  FolderKanban,
   KeyRound,
   Laptop,
   LogOut,
   Mail,
-  Palette,
   Plus,
   RefreshCw,
   ScanLine,
-  Shield,
   ShieldCheck,
   Trash2,
   Upload,
-  User,
   X,
-  type LucideIcon,
 } from "lucide-react";
 import { apiRequest, ApiError } from "@/lib/api";
 import { clearToken, getToken } from "@/lib/auth";
-import AppShell, { applyUiPreferences } from "@/components/layout/AppShell";
+import AppShell, {
+  ACTIVE_PROJECT_KEY,
+  applyUiPreferences,
+} from "@/components/layout/AppShell";
 import Modal from "@/components/ui/Modal";
 
-type SectionId =
+type ProfileSectionId =
   | "profile"
   | "security"
   | "appearance"
   | "notifications"
-  | "scan"
   | "privacy"
   | "about";
+
+type ProjectSectionId = "scan";
+
+const PROFILE_SECTIONS: ProfileSectionId[] = [
+  "profile",
+  "security",
+  "appearance",
+  "notifications",
+  "privacy",
+  "about",
+];
 
 interface UserProfile {
   id?: string;
@@ -123,75 +130,9 @@ interface AboutInfo {
   }[];
 }
 
-interface NavGroup {
-  heading: string;
-  headingEn: string;
-  items: { id: SectionId; label: string; labelEn: string; icon: LucideIcon }[];
-}
-
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ||
   "http://localhost:8000/api/v1";
-
-const SETTINGS_NAV: NavGroup[] = [
-  {
-    heading: "Akun",
-    headingEn: "Account",
-    items: [
-      { id: "profile", label: "Profil", labelEn: "Profile", icon: User },
-      { id: "security", label: "Keamanan", labelEn: "Security", icon: Shield },
-    ],
-  },
-  {
-    heading: "Preferensi",
-    headingEn: "Preferences",
-    items: [
-      {
-        id: "appearance",
-        label: "Tampilan & Preferensi",
-        labelEn: "Appearance & Preferences",
-        icon: Palette,
-      },
-      {
-        id: "notifications",
-        label: "Notifikasi",
-        labelEn: "Notifications",
-        icon: Bell,
-      },
-    ],
-  },
-  {
-    heading: "Analisis",
-    headingEn: "Analysis",
-    items: [
-      {
-        id: "scan",
-        label: "Konfigurasi Scan",
-        labelEn: "Scan Configuration",
-        icon: ScanLine,
-      },
-    ],
-  },
-  {
-    heading: "Privasi",
-    headingEn: "Privacy",
-    items: [
-      {
-        id: "privacy",
-        label: "Data & Privasi",
-        labelEn: "Data & Privacy",
-        icon: Database,
-      },
-    ],
-  },
-  {
-    heading: "Informasi",
-    headingEn: "Information",
-    items: [
-      { id: "about", label: "Tentang Argus", labelEn: "About Argus", icon: Info },
-    ],
-  },
-];
 
 const TIMEZONE_OPTIONS = [
   { value: "auto", label: "Automatic (Browser)" },
@@ -381,7 +322,17 @@ export default function SettingsPage() {
   const router = useRouter();
   const avatarInputRef = useRef<HTMLInputElement>(null);
 
-  const [activeSection, setActiveSection] = useState<SectionId>("profile");
+  const rawTab = typeof router.query.tab === "string" ? router.query.tab : "";
+  const isProfileMode = PROFILE_SECTIONS.includes(rawTab as ProfileSectionId);
+  const activeProfileSection: ProfileSectionId = isProfileMode
+    ? (rawTab as ProfileSectionId)
+    : "profile";
+  const [activeProjectSection, setActiveProjectSection] =
+    useState<ProjectSectionId>("scan");
+
+  // Active project id synced with topbar switcher
+  const [activeProjectId, setActiveProjectId] = useState<string>("");
+
   const [user, setUser] = useState<UserProfile | null>(null);
   const [loadingUser, setLoadingUser] = useState(true);
 
@@ -395,11 +346,11 @@ export default function SettingsPage() {
   const [usernameInput, setUsernameInput] = useState("");
   const [savingProfile, setSavingProfile] = useState(false);
 
-  // Avatar state (Phase 4A)
+  // Avatar state
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [removingAvatar, setRemovingAvatar] = useState(false);
 
-  // Email change state (Phase 4A)
+  // Email change state
   const [newEmailInput, setNewEmailInput] = useState("");
   const [emailChangePassword, setEmailChangePassword] = useState("");
   const [requestingEmailChange, setRequestingEmailChange] = useState(false);
@@ -418,7 +369,7 @@ export default function SettingsPage() {
   const [revokeOthersModalOpen, setRevokeOthersModalOpen] = useState(false);
   const [revokingOthers, setRevokingOthers] = useState(false);
 
-  // Two-Factor Authentication state (Phase 4B)
+  // Two-Factor Authentication state
   const [totpEnabled, setTotpEnabled] = useState(false);
   const [remainingRecoveryCodes, setRemainingRecoveryCodes] = useState(0);
   const [totpSetupData, setTotpSetupData] = useState<TotpSetupResponse | null>(
@@ -435,7 +386,7 @@ export default function SettingsPage() {
   const [regenCodesPassword, setRegenCodesPassword] = useState("");
   const [regeneratingCodes, setRegeneratingCodes] = useState(false);
 
-  // Preferences state (Phase 2)
+  // Preferences state
   const [prefs, setPrefs] = useState<UserPreferences>({
     theme: "dark",
     language: "id",
@@ -447,7 +398,7 @@ export default function SettingsPage() {
   const [loadingPrefs, setLoadingPrefs] = useState(false);
   const [savingPrefs, setSavingPrefs] = useState(false);
 
-  // Scan Config state (Phase 2)
+  // Project Scan Config state (scoped to activeProjectId)
   const [scanConfig, setScanConfig] = useState<ScanConfig>({
     enable_security_analysis: true,
     enable_code_quality: true,
@@ -468,7 +419,7 @@ export default function SettingsPage() {
   const [loadingScanConfig, setLoadingScanConfig] = useState(false);
   const [savingScanConfig, setSavingScanConfig] = useState(false);
 
-  // Notifications state (Phase 3 + 4A)
+  // Notifications state
   const [notifPrefs, setNotifPrefs] = useState<NotificationPreferences>({
     scan_completed: true,
     scan_failed: true,
@@ -483,7 +434,7 @@ export default function SettingsPage() {
   const [savingNotifPrefs, setSavingNotifPrefs] = useState(false);
   const [sendingTestEmail, setSendingTestEmail] = useState(false);
 
-  // Privacy state (Phase 3)
+  // Privacy state
   const [exportingData, setExportingData] = useState(false);
   const [deleteHistoryModalOpen, setDeleteHistoryModalOpen] = useState(false);
   const [deletingHistory, setDeletingHistory] = useState(false);
@@ -492,10 +443,34 @@ export default function SettingsPage() {
   const [confirmDeletePassword, setConfirmDeletePassword] = useState("");
   const [deletingAccount, setDeletingAccount] = useState(false);
 
-  // About state (Phase 3)
+  // About state
   const [aboutInfo, setAboutInfo] = useState<AboutInfo | null>(null);
 
   const isEn = prefs.language === "en";
+
+  // Sync active project ID with localStorage and AppShell topbar switcher events
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setActiveProjectId(window.localStorage.getItem(ACTIVE_PROJECT_KEY) ?? "");
+
+    function onProjectChanged(e: Event) {
+      const custom = e as CustomEvent<{ projectId?: string }>;
+      const nextId =
+        typeof custom.detail?.projectId === "string"
+          ? custom.detail.projectId
+          : window.localStorage.getItem(ACTIVE_PROJECT_KEY) ?? "";
+      setActiveProjectId(nextId);
+      setFeedback(null);
+    }
+
+    window.addEventListener("argus:active-project-changed", onProjectChanged);
+    return () => {
+      window.removeEventListener(
+        "argus:active-project-changed",
+        onProjectChanged
+      );
+    };
+  }, []);
 
   async function loadUser() {
     setLoadingUser(true);
@@ -580,11 +555,12 @@ export default function SettingsPage() {
     }
   }
 
-  async function loadScanConfig() {
+  async function loadProjectScanConfig(projectId: string) {
+    if (!projectId) return;
     setLoadingScanConfig(true);
     try {
       const res = await apiRequest<{ scan_config: ScanConfig }>(
-        "/settings/scan-config"
+        `/projects/${projectId}/scan-config`
       );
       if (res.scan_config) {
         setScanConfig(res.scan_config);
@@ -599,7 +575,7 @@ export default function SettingsPage() {
         message:
           err instanceof ApiError
             ? err.message
-            : "Gagal memuat konfigurasi scan.",
+            : "Gagal memuat konfigurasi scan proyek.",
       });
     } finally {
       setLoadingScanConfig(false);
@@ -659,20 +635,33 @@ export default function SettingsPage() {
         ? router.query.verify_email_token.trim()
         : "";
     if (tokenFromUrl) {
-      setActiveSection("profile");
       setEmailVerifyToken(tokenFromUrl);
+      if (rawTab !== "profile") {
+        router.replace(
+          {
+            pathname: "/settings",
+            query: { tab: "profile", verify_email_token: tokenFromUrl },
+          },
+          undefined,
+          { shallow: true }
+        );
+      }
     }
-  }, [router.isReady, router.query.verify_email_token]);
+  }, [router.isReady, router.query.verify_email_token, rawTab, router]);
 
   useEffect(() => {
     if (!getToken()) return;
-    if (activeSection === "security") loadSecurityData();
-    if (activeSection === "appearance") loadPreferences();
-    if (activeSection === "scan") loadScanConfig();
-    if (activeSection === "notifications") loadNotificationPrefs();
-    if (activeSection === "about") loadAboutInfo();
+    setFeedback(null);
+    if (isProfileMode) {
+      if (activeProfileSection === "security") loadSecurityData();
+      if (activeProfileSection === "appearance") loadPreferences();
+      if (activeProfileSection === "notifications") loadNotificationPrefs();
+      if (activeProfileSection === "about") loadAboutInfo();
+    } else if (activeProjectId) {
+      loadProjectScanConfig(activeProjectId);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeSection]);
+  }, [isProfileMode, activeProfileSection, activeProjectId]);
 
   async function handleAvatarChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -896,7 +885,11 @@ export default function SettingsPage() {
       }
       setEmailVerifyToken("");
       if (router.query.verify_email_token) {
-        router.replace("/settings", undefined, { shallow: true });
+        router.replace(
+          { pathname: "/settings", query: { tab: "profile" } },
+          undefined,
+          { shallow: true }
+        );
       }
       setFeedback({
         type: "success",
@@ -1251,9 +1244,19 @@ export default function SettingsPage() {
     }));
   }
 
-  async function handleSaveScanConfig(e: FormEvent) {
+  async function handleSaveProjectScanConfig(e: FormEvent) {
     e.preventDefault();
     setFeedback(null);
+
+    if (!activeProjectId) {
+      setFeedback({
+        type: "error",
+        message: isEn
+          ? "Please select a project from the topbar first."
+          : "Pilih proyek aktif di topbar terlebih dahulu.",
+      });
+      return;
+    }
 
     if (
       !scanConfig.enable_security_analysis &&
@@ -1282,7 +1285,7 @@ export default function SettingsPage() {
     setSavingScanConfig(true);
     try {
       const res = await apiRequest<{ scan_config: ScanConfig }>(
-        "/settings/scan-config",
+        `/projects/${activeProjectId}/scan-config`,
         {
           method: "PATCH",
           body: JSON.stringify(scanConfig),
@@ -1292,8 +1295,8 @@ export default function SettingsPage() {
       setFeedback({
         type: "success",
         message: isEn
-          ? "Default scan configuration saved."
-          : "Konfigurasi scan default berhasil disimpan.",
+          ? "Project scan configuration saved."
+          : "Konfigurasi scan proyek berhasil disimpan.",
       });
     } catch (err) {
       setFeedback({
@@ -1301,7 +1304,7 @@ export default function SettingsPage() {
         message:
           err instanceof ApiError
             ? err.message
-            : "Gagal menyimpan konfigurasi scan.",
+            : "Gagal menyimpan konfigurasi scan proyek.",
       });
     } finally {
       setSavingScanConfig(false);
@@ -1472,20 +1475,75 @@ export default function SettingsPage() {
   const initial = (user?.name || user?.email || "A")[0]?.toUpperCase() ?? "A";
   const otherSessionsCount = sessions.filter((s) => !s.is_current).length;
 
-  return (
-    <AppShell title="Settings" userEmail={user?.email}>
-      <div className="space-y-6">
-        <div>
-          <h2 className="text-lg font-semibold text-white">
-            {isEn ? "Settings" : "Pengaturan"}
-          </h2>
-          <p className="text-xs text-zinc-400 mt-1">
-            {isEn
-              ? "Manage your account and application preferences."
-              : "Kelola akun, preferensi tampilan, dan konfigurasi analisis Argus."}
-          </p>
-        </div>
+  const profileTitleMap: Record<ProfileSectionId, { id: string; en: string }> = {
+    profile: { id: "Profil", en: "Profile" },
+    security: { id: "Keamanan", en: "Security" },
+    appearance: {
+      id: "Tampilan & Preferensi",
+      en: "Appearance & Preferences",
+    },
+    notifications: { id: "Notifikasi", en: "Notifications" },
+    privacy: { id: "Data & Privasi", en: "Data & Privacy" },
+    about: { id: "Tentang Argus", en: "About Argus" },
+  };
 
+  const pageTitle = isProfileMode
+    ? isEn
+      ? profileTitleMap[activeProfileSection].en
+      : profileTitleMap[activeProfileSection].id
+    : "Settings";
+
+  // Sidebar Kedua khusus Settings Project (sejajar penuh di kanan sidebar utama)
+  const projectSettingsSidebar = !isProfileMode ? (
+    <div className="p-3.5 space-y-4">
+      <div className="px-2 pt-1.5 pb-2 border-b border-zinc-800/80">
+        <p className="text-xs font-semibold text-white">
+          {isEn ? "Project Settings" : "Pengaturan Proyek"}
+        </p>
+        <p className="text-[11px] text-zinc-500 mt-0.5">
+          {isEn
+            ? "Applies to the active project"
+            : "Berlaku untuk proyek aktif"}
+        </p>
+      </div>
+
+      <div className="space-y-1">
+        <p className="px-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+          {isEn ? "Analysis" : "Analisis"}
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            setFeedback(null);
+            setActiveProjectSection("scan");
+          }}
+          className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs text-left transition ${
+            activeProjectSection === "scan"
+              ? "bg-zinc-900 text-white font-medium border border-zinc-800"
+              : "border border-transparent text-zinc-400 hover:bg-zinc-900/50 hover:text-white"
+          }`}
+        >
+          <ScanLine
+            className={`h-3.5 w-3.5 shrink-0 ${
+              activeProjectSection === "scan" ? "text-white" : "text-zinc-500"
+            }`}
+            strokeWidth={1.5}
+          />
+          <span className="truncate">
+            {isEn ? "Scan Configuration" : "Konfigurasi Scan"}
+          </span>
+        </button>
+      </div>
+    </div>
+  ) : undefined;
+
+  return (
+    <AppShell
+      title={pageTitle}
+      userEmail={user?.email}
+      secondarySidebar={projectSettingsSidebar}
+    >
+      <div className="space-y-6">
         {feedback && (
           <FeedbackBanner
             type={feedback.type}
@@ -1494,52 +1552,270 @@ export default function SettingsPage() {
           />
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Sidebar Settings */}
-          <aside className="lg:col-span-3 rounded-2xl border border-zinc-800 bg-zinc-950 p-3 space-y-4">
-            {SETTINGS_NAV.map((group) => (
-              <div key={group.heading} className="space-y-1">
-                <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                  {isEn ? group.headingEn : group.heading}
-                </p>
-                <div className="space-y-0.5">
-                  {group.items.map((item) => {
-                    const Icon = item.icon;
-                    const active = activeSection === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          setFeedback(null);
-                          setActiveSection(item.id);
-                        }}
-                        className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs text-left transition ${
-                          active
-                            ? "bg-zinc-900 text-white font-medium border border-zinc-800"
-                            : "border border-transparent text-zinc-400 hover:bg-zinc-900/50 hover:text-white"
-                        }`}
-                      >
-                        <Icon
-                          className={`h-3.5 w-3.5 shrink-0 ${
-                            active ? "text-white" : "text-zinc-500"
-                          }`}
-                          strokeWidth={1.5}
-                        />
-                        <span className="truncate">
-                          {isEn ? item.labelEn : item.label}
-                        </span>
-                      </button>
-                    );
-                  })}
+        {/* ========================= */}
+        {/* MODE 1: SETTINGS PROJECT  */}
+        {/* ========================= */}
+        {!isProfileMode && (
+          <div className="space-y-5">
+            {!activeProjectId ? (
+              <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-950 px-6 py-14 text-center space-y-4">
+                <div className="mx-auto h-11 w-11 rounded-xl border border-zinc-800 bg-black flex items-center justify-center">
+                  <FolderKanban
+                    className="h-5 w-5 text-zinc-400"
+                    strokeWidth={1.5}
+                  />
+                </div>
+                <div className="space-y-1 max-w-md mx-auto">
+                  <h3 className="text-sm font-semibold text-white">
+                    {isEn
+                      ? "No active project selected"
+                      : "Belum ada proyek yang dipilih"}
+                  </h3>
+                  <p className="text-xs text-zinc-400 leading-relaxed">
+                    {isEn
+                      ? "Project settings apply to the project selected in the topbar switcher. Choose an existing project or create a new one to continue."
+                      : "Pengaturan proyek berlaku untuk proyek yang dipilih di topbar atas. Pilih proyek yang ada atau buat proyek baru untuk mulai mengatur konfigurasi scan."}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      window.dispatchEvent(
+                        new CustomEvent("argus:open-project-picker")
+                      )
+                    }
+                    className="h-9 rounded-lg border border-zinc-700 bg-zinc-900 px-4 text-xs font-medium text-zinc-100 hover:border-zinc-500 transition"
+                  >
+                    {isEn ? "Select project" : "Pilih proyek"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      window.dispatchEvent(
+                        new CustomEvent("argus:open-new-project")
+                      )
+                    }
+                    className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-white px-4 text-xs font-semibold text-black hover:bg-zinc-200 transition"
+                  >
+                    <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+                    <span>
+                      {isEn ? "Create new project" : "Buat proyek baru"}
+                    </span>
+                  </button>
                 </div>
               </div>
-            ))}
-          </aside>
+            ) : (
+              activeProjectSection === "scan" && (
+                <SectionCard
+                  title={isEn ? "Scan Configuration" : "Konfigurasi Scan"}
+                  description={
+                    isEn
+                      ? "Configure analysis scanners, default severity filter, excluded paths, and timeout for the active project selected in the topbar."
+                      : "Atur modul scanner, filter severity default, excluded paths, dan timeout khusus untuk proyek yang sedang dipilih di topbar."
+                  }
+                >
+                  <form onSubmit={handleSaveProjectScanConfig}>
+                    <SettingRow
+                      title="Security Analysis"
+                      description="Deteksi pola kerentanan keamanan menggunakan Semgrep."
+                      control={
+                        <Toggle
+                          label="Security Analysis"
+                          disabled={loadingScanConfig || savingScanConfig}
+                          checked={scanConfig.enable_security_analysis}
+                          onChange={(next) =>
+                            setScanConfig((prev) => ({
+                              ...prev,
+                              enable_security_analysis: next,
+                            }))
+                          }
+                        />
+                      }
+                    />
+                    <SettingRow
+                      title="Code Quality Analysis"
+                      description="Deteksi code smell, potensi bug, dan pola mencurigakan."
+                      control={
+                        <Toggle
+                          label="Code Quality Analysis"
+                          disabled={loadingScanConfig || savingScanConfig}
+                          checked={scanConfig.enable_code_quality}
+                          onChange={(next) =>
+                            setScanConfig((prev) => ({
+                              ...prev,
+                              enable_code_quality: next,
+                            }))
+                          }
+                        />
+                      }
+                    />
+                    <SettingRow
+                      title="Secret Detection"
+                      description="Deteksi API key, token, dan kredensial sensitif menggunakan Gitleaks."
+                      control={
+                        <Toggle
+                          label="Secret Detection"
+                          disabled={loadingScanConfig || savingScanConfig}
+                          checked={scanConfig.enable_secret_detection}
+                          onChange={(next) =>
+                            setScanConfig((prev) => ({
+                              ...prev,
+                              enable_secret_detection: next,
+                            }))
+                          }
+                        />
+                      }
+                    />
+                    <SettingRow
+                      title="Dependency Analysis"
+                      description="Pemeriksaan kerentanan library menggunakan OSV-Scanner."
+                      control={
+                        <Toggle
+                          label="Dependency Analysis"
+                          disabled={loadingScanConfig || savingScanConfig}
+                          checked={scanConfig.enable_dependency_analysis}
+                          onChange={(next) =>
+                            setScanConfig((prev) => ({
+                              ...prev,
+                              enable_dependency_analysis: next,
+                            }))
+                          }
+                        />
+                      }
+                    />
+                    <SettingRow
+                      title="Default severity filter"
+                      description="Filter tampilan default di Finding Explorer (tidak menonaktifkan deteksi di database)."
+                      control={
+                        <select
+                          disabled={loadingScanConfig || savingScanConfig}
+                          value={scanConfig.default_severity_filter}
+                          onChange={(e) =>
+                            setScanConfig((prev) => ({
+                              ...prev,
+                              default_severity_filter: e.target
+                                .value as ScanConfig["default_severity_filter"],
+                            }))
+                          }
+                          className="h-8 rounded-lg border border-zinc-800 bg-black px-3 text-xs text-zinc-100 focus:border-zinc-500 focus:outline-none"
+                        >
+                          <option value="all">All Severities</option>
+                          <option value="critical">Critical</option>
+                          <option value="high">High & above</option>
+                          <option value="medium">Medium & above</option>
+                          <option value="low">Low & above</option>
+                        </select>
+                      }
+                    />
 
-          {/* Content Panel */}
-          <div className="lg:col-span-9 space-y-5">
-            {activeSection === "profile" && (
+                    <div className="py-4 border-b border-zinc-800/80 space-y-3">
+                      <div>
+                        <p className="text-xs font-medium text-zinc-100">
+                          Excluded paths
+                        </p>
+                        <p className="text-[11px] text-zinc-500 mt-0.5">
+                          Folder atau file relatif yang dilewati saat analisis.
+                        </p>
+                      </div>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={newPathInput}
+                          onChange={(e) => setNewPathInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              handleAddExcludedPath();
+                            }
+                          }}
+                          placeholder="contoh: .cache/ atau generated/"
+                          className="flex-1 h-8 rounded-lg border border-zinc-800 bg-black px-3 text-xs font-mono text-zinc-100 placeholder:text-zinc-600 focus:border-zinc-500 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAddExcludedPath}
+                          className="h-8 inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-3 text-xs text-zinc-100 hover:border-zinc-500 transition"
+                        >
+                          <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+                          <span>Tambah</span>
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {scanConfig.excluded_paths.length === 0 ? (
+                          <p className="text-[11px] text-zinc-500">
+                            Tidak ada path yang dikecualikan.
+                          </p>
+                        ) : (
+                          scanConfig.excluded_paths.map((path) => (
+                            <span
+                              key={path}
+                              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-black px-2.5 py-1 text-[11px] font-mono text-zinc-200"
+                            >
+                              <span>{path}</span>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveExcludedPath(path)}
+                                className="text-zinc-500 hover:text-white transition"
+                                aria-label={`Hapus ${path}`}
+                              >
+                                <X className="h-3 w-3" strokeWidth={2} />
+                              </button>
+                            </span>
+                          ))
+                        )}
+                      </div>
+                    </div>
+
+                    <SettingRow
+                      title="Scan timeout (seconds)"
+                      description="Rentang aman: minimum 60 detik, maksimum 600 detik."
+                      control={
+                        <input
+                          type="number"
+                          min={60}
+                          max={600}
+                          step={10}
+                          disabled={loadingScanConfig || savingScanConfig}
+                          value={scanConfig.scan_timeout_seconds}
+                          onChange={(e) =>
+                            setScanConfig((prev) => ({
+                              ...prev,
+                              scan_timeout_seconds:
+                                Number(e.target.value) || 300,
+                            }))
+                          }
+                          className="h-8 w-24 rounded-lg border border-zinc-800 bg-black px-3 text-xs font-mono text-zinc-100 focus:border-zinc-500 focus:outline-none"
+                        />
+                      }
+                    />
+
+                    <div className="pt-4 flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={loadingScanConfig || savingScanConfig}
+                        className="h-9 rounded-lg bg-white px-4 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-50 transition"
+                      >
+                        {savingScanConfig
+                          ? "Menyimpan..."
+                          : isEn
+                            ? "Save scan config"
+                            : "Simpan konfigurasi"}
+                      </button>
+                    </div>
+                  </form>
+                </SectionCard>
+              )
+            )}
+          </div>
+        )}
+
+        {/* ========================= */}
+        {/* MODE 2: SETTINGS PROFIL   */}
+        {/* ========================= */}
+        {isProfileMode && (
+          <div className="space-y-5">
+            {activeProfileSection === "profile" && (
               <>
                 <SectionCard
                   title={isEn ? "Profile" : "Profil"}
@@ -1796,7 +2072,7 @@ export default function SettingsPage() {
               </>
             )}
 
-            {activeSection === "security" && (
+            {activeProfileSection === "security" && (
               <>
                 <SectionCard
                   title={isEn ? "Change Password" : "Ubah Password"}
@@ -2045,7 +2321,9 @@ export default function SettingsPage() {
                     <>
                       <SettingRow
                         title={
-                          isEn ? "Recovery codes" : "Kode Pemulihan (Recovery Codes)"
+                          isEn
+                            ? "Recovery codes"
+                            : "Kode Pemulihan (Recovery Codes)"
                         }
                         description={
                           isEn
@@ -2284,7 +2562,7 @@ export default function SettingsPage() {
               </>
             )}
 
-            {activeSection === "appearance" && (
+            {activeProfileSection === "appearance" && (
               <SectionCard
                 title={
                   isEn ? "Appearance & Preferences" : "Tampilan & Preferensi"
@@ -2463,207 +2741,7 @@ export default function SettingsPage() {
               </SectionCard>
             )}
 
-            {activeSection === "scan" && (
-              <SectionCard
-                title={isEn ? "Scan Configuration" : "Konfigurasi Scan"}
-                description={
-                  isEn
-                    ? "Default analysis settings for new projects and scans. Project-specific settings take priority."
-                    : "Preferensi default proses analisis untuk proyek dan scan baru. Pengaturan khusus proyek tetap memiliki prioritas lebih tinggi."
-                }
-              >
-                <form onSubmit={handleSaveScanConfig}>
-                  <SettingRow
-                    title="Security Analysis"
-                    description="Deteksi pola kerentanan keamanan menggunakan Semgrep."
-                    control={
-                      <Toggle
-                        label="Security Analysis"
-                        disabled={loadingScanConfig || savingScanConfig}
-                        checked={scanConfig.enable_security_analysis}
-                        onChange={(next) =>
-                          setScanConfig((prev) => ({
-                            ...prev,
-                            enable_security_analysis: next,
-                          }))
-                        }
-                      />
-                    }
-                  />
-                  <SettingRow
-                    title="Code Quality Analysis"
-                    description="Deteksi code smell, potensi bug, dan pola mencurigakan."
-                    control={
-                      <Toggle
-                        label="Code Quality Analysis"
-                        disabled={loadingScanConfig || savingScanConfig}
-                        checked={scanConfig.enable_code_quality}
-                        onChange={(next) =>
-                          setScanConfig((prev) => ({
-                            ...prev,
-                            enable_code_quality: next,
-                          }))
-                        }
-                      />
-                    }
-                  />
-                  <SettingRow
-                    title="Secret Detection"
-                    description="Deteksi API key, token, dan kredensial sensitif menggunakan Gitleaks."
-                    control={
-                      <Toggle
-                        label="Secret Detection"
-                        disabled={loadingScanConfig || savingScanConfig}
-                        checked={scanConfig.enable_secret_detection}
-                        onChange={(next) =>
-                          setScanConfig((prev) => ({
-                            ...prev,
-                            enable_secret_detection: next,
-                          }))
-                        }
-                      />
-                    }
-                  />
-                  <SettingRow
-                    title="Dependency Analysis"
-                    description="Pemeriksaan kerentanan library menggunakan OSV-Scanner."
-                    control={
-                      <Toggle
-                        label="Dependency Analysis"
-                        disabled={loadingScanConfig || savingScanConfig}
-                        checked={scanConfig.enable_dependency_analysis}
-                        onChange={(next) =>
-                          setScanConfig((prev) => ({
-                            ...prev,
-                            enable_dependency_analysis: next,
-                          }))
-                        }
-                      />
-                    }
-                  />
-                  <SettingRow
-                    title="Default severity filter"
-                    description="Filter tampilan default di Finding Explorer (tidak menonaktifkan deteksi di database)."
-                    control={
-                      <select
-                        disabled={loadingScanConfig || savingScanConfig}
-                        value={scanConfig.default_severity_filter}
-                        onChange={(e) =>
-                          setScanConfig((prev) => ({
-                            ...prev,
-                            default_severity_filter: e.target
-                              .value as ScanConfig["default_severity_filter"],
-                          }))
-                        }
-                        className="h-8 rounded-lg border border-zinc-800 bg-black px-3 text-xs text-zinc-100 focus:border-zinc-500 focus:outline-none"
-                      >
-                        <option value="all">All Severities</option>
-                        <option value="critical">Critical</option>
-                        <option value="high">High & above</option>
-                        <option value="medium">Medium & above</option>
-                        <option value="low">Low & above</option>
-                      </select>
-                    }
-                  />
-
-                  <div className="py-4 border-b border-zinc-800/80 space-y-3">
-                    <div>
-                      <p className="text-xs font-medium text-zinc-100">
-                        Excluded paths
-                      </p>
-                      <p className="text-[11px] text-zinc-500 mt-0.5">
-                        Folder atau file relatif yang dilewati saat analisis.
-                      </p>
-                    </div>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={newPathInput}
-                        onChange={(e) => setNewPathInput(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            handleAddExcludedPath();
-                          }
-                        }}
-                        placeholder="contoh: .cache/ atau generated/"
-                        className="flex-1 h-8 rounded-lg border border-zinc-800 bg-black px-3 text-xs font-mono text-zinc-100 placeholder:text-zinc-600 focus:border-zinc-500 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleAddExcludedPath}
-                        className="h-8 inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-900 px-3 text-xs text-zinc-100 hover:border-zinc-500 transition"
-                      >
-                        <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-                        <span>Tambah</span>
-                      </button>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {scanConfig.excluded_paths.length === 0 ? (
-                        <p className="text-[11px] text-zinc-500">
-                          Tidak ada path yang dikecualikan.
-                        </p>
-                      ) : (
-                        scanConfig.excluded_paths.map((path) => (
-                          <span
-                            key={path}
-                            className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-black px-2.5 py-1 text-[11px] font-mono text-zinc-200"
-                          >
-                            <span>{path}</span>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveExcludedPath(path)}
-                              className="text-zinc-500 hover:text-white transition"
-                              aria-label={`Hapus ${path}`}
-                            >
-                              <X className="h-3 w-3" strokeWidth={2} />
-                            </button>
-                          </span>
-                        ))
-                      )}
-                    </div>
-                  </div>
-
-                  <SettingRow
-                    title="Scan timeout (seconds)"
-                    description="Rentang aman: minimum 60 detik, maksimum 600 detik."
-                    control={
-                      <input
-                        type="number"
-                        min={60}
-                        max={600}
-                        step={10}
-                        disabled={loadingScanConfig || savingScanConfig}
-                        value={scanConfig.scan_timeout_seconds}
-                        onChange={(e) =>
-                          setScanConfig((prev) => ({
-                            ...prev,
-                            scan_timeout_seconds: Number(e.target.value) || 300,
-                          }))
-                        }
-                        className="h-8 w-24 rounded-lg border border-zinc-800 bg-black px-3 text-xs font-mono text-zinc-100 focus:border-zinc-500 focus:outline-none"
-                      />
-                    }
-                  />
-
-                  <div className="pt-4 flex justify-end">
-                    <button
-                      type="submit"
-                      disabled={loadingScanConfig || savingScanConfig}
-                      className="h-9 rounded-lg bg-white px-4 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-50 transition"
-                    >
-                      {savingScanConfig
-                        ? "Menyimpan..."
-                        : isEn
-                          ? "Save scan config"
-                          : "Simpan konfigurasi"}
-                    </button>
-                  </div>
-                </form>
-              </SectionCard>
-            )}
-
-            {activeSection === "notifications" && (
+            {activeProfileSection === "notifications" && (
               <SectionCard
                 title={isEn ? "Notifications" : "Notifikasi"}
                 description={
@@ -2831,7 +2909,7 @@ export default function SettingsPage() {
               </SectionCard>
             )}
 
-            {activeSection === "privacy" && (
+            {activeProfileSection === "privacy" && (
               <SectionCard
                 title={isEn ? "Data & Privacy" : "Data & Privasi"}
                 description={
@@ -2914,7 +2992,7 @@ export default function SettingsPage() {
               </SectionCard>
             )}
 
-            {activeSection === "about" && (
+            {activeProfileSection === "about" && (
               <SectionCard
                 title={isEn ? "About Argus" : "Tentang Argus"}
                 description="Informasi produk, versi scanner, dokumentasi, dan lisensi."
@@ -2987,7 +3065,7 @@ export default function SettingsPage() {
               </SectionCard>
             )}
           </div>
-        </div>
+        )}
       </div>
 
       {/* Modal Nonaktifkan 2FA */}

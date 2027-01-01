@@ -10,17 +10,23 @@ import { useRouter } from "next/router";
 import {
   Bell,
   Check,
+  ChevronDown,
   ChevronsUpDown,
+  Database,
   FileText,
   FolderKanban,
+  Info,
   LayoutDashboard,
   LogOut,
   Menu,
+  Palette,
   Plus,
   ScanLine,
   Search,
   Settings,
+  Shield,
   ShieldAlert,
+  User,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -57,6 +63,7 @@ interface AppShellProps {
   children: ReactNode;
   userEmail?: string;
   action?: ReactNode;
+  secondarySidebar?: ReactNode;
 }
 
 interface NavItem {
@@ -66,7 +73,18 @@ interface NavItem {
   icon: LucideIcon;
 }
 
-const ACTIVE_PROJECT_KEY = "argus_active_project_id";
+interface ProfileMenuGroup {
+  heading: string;
+  headingEn: string;
+  items: {
+    tab: string;
+    label: string;
+    labelEn: string;
+    icon: LucideIcon;
+  }[];
+}
+
+export const ACTIVE_PROJECT_KEY = "argus_active_project_id";
 const PREFS_STORAGE_KEY = "argus_user_preferences";
 const SCANNER_OPTIONS = ["Semgrep", "Gitleaks", "OSV-Scanner"] as const;
 
@@ -85,6 +103,59 @@ const NAV_ITEMS: NavItem[] = [
   { label: "Findings", en: "Findings", href: "/findings", icon: ShieldAlert },
   { label: "Reports", en: "Reports", href: "/reports", icon: FileText },
   { label: "Settings", en: "Settings", href: "/settings", icon: Settings },
+];
+
+const PROFILE_MENU_GROUPS: ProfileMenuGroup[] = [
+  {
+    heading: "Akun",
+    headingEn: "Account",
+    items: [
+      { tab: "profile", label: "Profil", labelEn: "Profile", icon: User },
+      { tab: "security", label: "Keamanan", labelEn: "Security", icon: Shield },
+    ],
+  },
+  {
+    heading: "Preferensi",
+    headingEn: "Preferences",
+    items: [
+      {
+        tab: "appearance",
+        label: "Tampilan & Preferensi",
+        labelEn: "Appearance & Preferences",
+        icon: Palette,
+      },
+      {
+        tab: "notifications",
+        label: "Notifikasi",
+        labelEn: "Notifications",
+        icon: Bell,
+      },
+    ],
+  },
+  {
+    heading: "Privasi",
+    headingEn: "Privacy",
+    items: [
+      {
+        tab: "privacy",
+        label: "Data & Privasi",
+        labelEn: "Data & Privacy",
+        icon: Database,
+      },
+    ],
+  },
+  {
+    heading: "Informasi",
+    headingEn: "Information",
+    items: [
+      {
+        tab: "about",
+        label: "Tentang Argus",
+        labelEn: "About Argus",
+        icon: Info,
+      },
+    ],
+  },
 ];
 
 function resolveAvatarUrl(avatarPath: string | null | undefined): string | null {
@@ -146,17 +217,20 @@ export default function AppShell({
   children,
   userEmail,
   action,
+  secondarySidebar,
 }: AppShellProps) {
   const router = useRouter();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
+  const profileMenuRef = useRef<HTMLDivElement>(null);
 
   const [search, setSearch] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  // Current logged-in user (name & avatar)
+  // Current logged-in user (name & avatar) & dropdown
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
 
   // UI Preferences (Theme / Language / Compact)
   const [compactMode, setCompactMode] = useState(false);
@@ -239,6 +313,29 @@ export default function AppShell({
   }, []);
 
   useEffect(() => {
+    function handleOpenPicker() {
+      setProjectFilter("");
+      setProjectPickerOpen(true);
+    }
+    function handleOpenNew() {
+      setProjectPickerOpen(false);
+      setCreateError(null);
+      setNewName("");
+      setNewDescription("");
+      setSelectedScanners(["Semgrep", "Gitleaks", "OSV-Scanner"]);
+      setPreviewMode("card");
+      setNewProjectOpen(true);
+    }
+
+    window.addEventListener("argus:open-project-picker", handleOpenPicker);
+    window.addEventListener("argus:open-new-project", handleOpenNew);
+    return () => {
+      window.removeEventListener("argus:open-project-picker", handleOpenPicker);
+      window.removeEventListener("argus:open-new-project", handleOpenNew);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!getToken()) return;
     let active = true;
 
@@ -281,14 +378,20 @@ export default function AppShell({
       if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
         setNotifOpen(false);
       }
+      if (
+        profileMenuRef.current &&
+        !profileMenuRef.current.contains(e.target as Node)
+      ) {
+        setProfileMenuOpen(false);
+      }
     }
-    if (notifOpen) {
+    if (notifOpen || profileMenuOpen) {
       document.addEventListener("mousedown", onClickOutside);
     }
     return () => {
       document.removeEventListener("mousedown", onClickOutside);
     };
-  }, [notifOpen]);
+  }, [notifOpen, profileMenuOpen]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -305,6 +408,7 @@ export default function AppShell({
       } else if (e.key === "Escape") {
         setMobileOpen(false);
         setNotifOpen(false);
+        setProfileMenuOpen(false);
       }
     }
 
@@ -339,15 +443,27 @@ export default function AppShell({
             ? window.localStorage.getItem(ACTIVE_PROJECT_KEY) ?? ""
             : "";
 
+        let nextId = "";
         if (routeId && list.some((p) => p.id === routeId)) {
-          setSelectedProjectId(routeId);
-          window.localStorage.setItem(ACTIVE_PROJECT_KEY, routeId);
+          nextId = routeId;
         } else if (saved && list.some((p) => p.id === saved)) {
-          setSelectedProjectId(saved);
+          nextId = saved;
         } else if (list.length > 0) {
-          setSelectedProjectId(list[0].id);
-        } else {
-          setSelectedProjectId("");
+          nextId = list[0].id;
+        }
+
+        setSelectedProjectId(nextId);
+        if (typeof window !== "undefined") {
+          if (nextId) {
+            window.localStorage.setItem(ACTIVE_PROJECT_KEY, nextId);
+          } else {
+            window.localStorage.removeItem(ACTIVE_PROJECT_KEY);
+          }
+          window.dispatchEvent(
+            new CustomEvent("argus:active-project-changed", {
+              detail: { projectId: nextId },
+            })
+          );
         }
       } catch {
         // Abaikan jika belum login atau API belum siap
@@ -408,8 +524,19 @@ export default function AppShell({
     item.label.toLowerCase().includes(search.trim().toLowerCase())
   );
 
+  const currentTab =
+    typeof router.query.tab === "string" ? router.query.tab : "";
+  const isProfileSettingsRoute =
+    router.pathname === "/settings" &&
+    ["profile", "security", "appearance", "notifications", "privacy", "about"].includes(
+      currentTab
+    );
+
   function isActive(href: string) {
     if (href === "/dashboard") return router.pathname === "/dashboard";
+    if (href === "/settings") {
+      return router.pathname.startsWith("/settings") && !isProfileSettingsRoute;
+    }
     return router.pathname.startsWith(href);
   }
 
@@ -422,10 +549,26 @@ export default function AppShell({
     setSelectedProjectId(project.id);
     if (typeof window !== "undefined") {
       window.localStorage.setItem(ACTIVE_PROJECT_KEY, project.id);
+      window.dispatchEvent(
+        new CustomEvent("argus:active-project-changed", {
+          detail: { projectId: project.id },
+        })
+      );
     }
     setProjectPickerOpen(false);
     setProjectFilter("");
+
+    // Saat berada di halaman Settings Project, tetap di sana agar langsung memuat settings proyek terpilih
+    if (router.pathname === "/settings" && !isProfileSettingsRoute) {
+      return;
+    }
     router.push(`/projects/${project.id}`);
+  }
+
+  function handleOpenProfileTab(tab: string) {
+    setProfileMenuOpen(false);
+    setMobileOpen(false);
+    router.push({ pathname: "/settings", query: { tab } });
   }
 
   function toggleScanner(scanner: string) {
@@ -475,10 +618,18 @@ export default function AppShell({
       setSelectedProjectId(created.id);
       if (typeof window !== "undefined") {
         window.localStorage.setItem(ACTIVE_PROJECT_KEY, created.id);
+        window.dispatchEvent(
+          new CustomEvent("argus:active-project-changed", {
+            detail: { projectId: created.id },
+          })
+        );
       }
       setNewProjectOpen(false);
       setNewName("");
       setNewDescription("");
+      if (router.pathname === "/settings" && !isProfileSettingsRoute) {
+        return;
+      }
       router.push(`/projects/${created.id}`);
     } catch (err) {
       setCreateError(
@@ -517,7 +668,7 @@ export default function AppShell({
 
   return (
     <div
-      className={`argus-app min-h-screen bg-black text-zinc-100 flex ${
+      className={`argus-app h-screen overflow-hidden bg-black text-zinc-100 flex ${
         compactMode ? "argus-compact" : ""
       }`}
     >
@@ -529,33 +680,48 @@ export default function AppShell({
         />
       )}
 
-      {/* Sidebar */}
+      {/* Sidebar Utama */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-60 bg-zinc-950 border-r border-zinc-800/80 flex flex-col justify-between transition-transform md:static md:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 w-60 h-full overflow-hidden bg-zinc-950 border-r border-zinc-800/80 flex flex-col transition-transform md:static md:translate-x-0 shrink-0 ${
           mobileOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        <div className="p-3.5 space-y-4">
-          <div className="flex items-center justify-between gap-2 px-2 py-1">
-            <Link
-              href="/settings"
-              className="flex items-center gap-2.5 min-w-0 text-xs font-semibold text-white hover:opacity-90 transition"
+        {/* Header Sidebar + Profile Dropdown */}
+        <div className="shrink-0 p-3.5 pb-2 space-y-4">
+          <div
+            className="relative flex items-center justify-between gap-2"
+            ref={profileMenuRef}
+          >
+            <button
+              type="button"
+              onClick={() => setProfileMenuOpen((v) => !v)}
+              className="flex-1 flex items-center justify-between gap-2 min-w-0 rounded-lg px-2 py-1.5 text-xs font-semibold text-white hover:bg-zinc-900 transition"
               title={displayName}
+              aria-expanded={profileMenuOpen}
             >
-              {resolvedAvatar ? (
-                <img
-                  src={resolvedAvatar}
-                  alt={displayName}
-                  onError={() => setAvatarFailed(true)}
-                  className="h-6 w-6 rounded-full object-cover border border-zinc-700 shrink-0"
-                />
-              ) : (
-                <span className="h-6 w-6 rounded-full border border-zinc-700 bg-zinc-900 flex items-center justify-center text-[10px] font-semibold text-zinc-100 shrink-0">
-                  {userInitials}
-                </span>
-              )}
-              <span className="truncate">{displayName}</span>
-            </Link>
+              <span className="flex items-center gap-2.5 min-w-0">
+                {resolvedAvatar ? (
+                  <img
+                    src={resolvedAvatar}
+                    alt={displayName}
+                    onError={() => setAvatarFailed(true)}
+                    className="h-6 w-6 rounded-full object-cover border border-zinc-700 shrink-0"
+                  />
+                ) : (
+                  <span className="h-6 w-6 rounded-full border border-zinc-700 bg-zinc-900 flex items-center justify-center text-[10px] font-semibold text-zinc-100 shrink-0">
+                    {userInitials}
+                  </span>
+                )}
+                <span className="truncate">{displayName}</span>
+              </span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 text-zinc-500 shrink-0 transition-transform ${
+                  profileMenuOpen ? "rotate-180" : ""
+                }`}
+                strokeWidth={1.75}
+              />
+            </button>
+
             <button
               type="button"
               onClick={() => setMobileOpen(false)}
@@ -564,6 +730,57 @@ export default function AppShell({
             >
               <X className="h-3.5 w-3.5" strokeWidth={1.5} />
             </button>
+
+            {profileMenuOpen && (
+              <div className="absolute left-0 top-full mt-2 w-56 rounded-xl border border-zinc-800 bg-zinc-950 shadow-2xl p-2 z-50 space-y-2.5">
+                <div className="px-2.5 py-1.5 border-b border-zinc-800/80">
+                  <p className="text-xs font-semibold text-white truncate">
+                    {displayName}
+                  </p>
+                  {(userEmail || currentUser?.email) && (
+                    <p className="text-[11px] text-zinc-500 truncate">
+                      {userEmail || currentUser?.email}
+                    </p>
+                  )}
+                </div>
+
+                {PROFILE_MENU_GROUPS.map((group) => (
+                  <div key={group.heading} className="space-y-0.5">
+                    <p className="px-2.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                      {language === "en" ? group.headingEn : group.heading}
+                    </p>
+                    {group.items.map((item) => {
+                      const Icon = item.icon;
+                      const active =
+                        router.pathname === "/settings" &&
+                        currentTab === item.tab;
+                      return (
+                        <button
+                          key={item.tab}
+                          type="button"
+                          onClick={() => handleOpenProfileTab(item.tab)}
+                          className={`w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-left transition ${
+                            active
+                              ? "bg-zinc-900 text-white font-medium border border-zinc-800"
+                              : "border border-transparent text-zinc-300 hover:bg-zinc-900/70 hover:text-white"
+                          }`}
+                        >
+                          <Icon
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              active ? "text-white" : "text-zinc-500"
+                            }`}
+                            strokeWidth={1.5}
+                          />
+                          <span className="truncate">
+                            {language === "en" ? item.labelEn : item.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="relative px-0.5">
@@ -585,39 +802,44 @@ export default function AppShell({
               F
             </span>
           </div>
-
-          <nav className="space-y-1" aria-label="Navigasi utama">
-            {filteredNav.map((item) => {
-              const active = isActive(item.href);
-              const Icon = item.icon;
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  onClick={() => setMobileOpen(false)}
-                  className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] transition ${
-                    active
-                      ? "bg-zinc-900 text-white font-medium border border-zinc-800"
-                      : "border border-transparent text-zinc-400 hover:bg-zinc-900/50 hover:text-white"
-                  }`}
-                >
-                  <Icon
-                    className={`h-4 w-4 shrink-0 ${
-                      active ? "text-white" : "text-zinc-500"
-                    }`}
-                    strokeWidth={1.5}
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">
-                    {language === "en" ? item.en : item.label}
-                  </span>
-                </Link>
-              );
-            })}
-          </nav>
         </div>
 
-        <div className="p-3.5 border-t border-zinc-800/80 space-y-2 pb-12 md:pb-3.5">
+        {/* Menu Navigasi (Scroll sendiri) */}
+        <nav
+          className="flex-1 min-h-0 overflow-y-auto px-3.5 py-2 space-y-1"
+          aria-label="Navigasi utama"
+        >
+          {filteredNav.map((item) => {
+            const active = isActive(item.href);
+            const Icon = item.icon;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={() => setMobileOpen(false)}
+                className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] transition ${
+                  active
+                    ? "bg-zinc-900 text-white font-medium border border-zinc-800"
+                    : "border border-transparent text-zinc-400 hover:bg-zinc-900/50 hover:text-white"
+                }`}
+              >
+                <Icon
+                  className={`h-4 w-4 shrink-0 ${
+                    active ? "text-white" : "text-zinc-500"
+                  }`}
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                <span className="truncate">
+                  {language === "en" ? item.en : item.label}
+                </span>
+              </Link>
+            );
+          })}
+        </nav>
+
+        {/* Footer Sidebar (Tetap menempel di bawah) */}
+        <div className="shrink-0 p-3.5 border-t border-zinc-800/80 space-y-2 pb-12 md:pb-3.5 bg-zinc-950">
           {(userEmail || currentUser?.email) && (
             <p className="px-2 text-xs text-zinc-500 truncate">
               {userEmail || currentUser?.email}
@@ -634,9 +856,16 @@ export default function AppShell({
         </div>
       </aside>
 
-      {/* Main Content */}
-      <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 h-14 border-b border-zinc-800/80 bg-black/85 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between gap-4">
+      {/* Sidebar Kedua (Muncul persis di kanan sidebar utama, mis. Settings Project) */}
+      {secondarySidebar && (
+        <aside className="hidden md:flex flex-col w-56 h-full shrink-0 border-r border-zinc-800/80 bg-zinc-950/90 overflow-y-auto">
+          {secondarySidebar}
+        </aside>
+      )}
+
+      {/* Main Content (Header tetap, isi halaman scroll sendiri) */}
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+        <header className="shrink-0 z-30 h-14 border-b border-zinc-800/80 bg-black/85 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -758,8 +987,10 @@ export default function AppShell({
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto">
-          {children}
+        <main className="flex-1 min-h-0 overflow-y-auto">
+          <div className="p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto">
+            {children}
+          </div>
         </main>
       </div>
 
@@ -770,8 +1001,8 @@ export default function AppShell({
         title={language === "en" ? "Switch project" : "Ganti proyek"}
         description={
           language === "en"
-            ? "Select an active project to open details, upload ZIP, or view scan history."
-            : "Pilih proyek aktif untuk membuka detail, upload ZIP, atau melihat riwayat scan."
+            ? "Select an active project to open details, configure scan settings, or view scan history."
+            : "Pilih proyek aktif untuk membuka detail, mengatur konfigurasi scan, atau melihat riwayat scan."
         }
         maxWidthClass="max-w-md"
         footer={

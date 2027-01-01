@@ -12,6 +12,39 @@ SEVERITY_MAP = {
     "INFO": "low",
 }
 
+QUALITY_CATEGORIES = {
+    "best-practice",
+    "maintainability",
+    "correctness",
+    "performance",
+    "portability",
+    "style",
+    "code-quality",
+}
+
+
+def _classify_category(check_id: str, extra: dict[str, Any]) -> str:
+    metadata = extra.get("metadata") or {}
+    meta_category = str(metadata.get("category", "")).lower()
+    if meta_category in QUALITY_CATEGORIES:
+        return "code_quality"
+
+    lower_id = check_id.lower()
+    if any(
+        token in lower_id
+        for token in (
+            "best-practice",
+            "maintainability",
+            "correctness",
+            "performance",
+            "unused",
+            "dead-code",
+        )
+    ):
+        return "code_quality"
+
+    return "security"
+
 
 def run_semgrep(target_dir: Path, timeout_seconds: int = 120) -> dict[str, Any]:
     binary = shutil.which("semgrep")
@@ -61,6 +94,7 @@ def run_semgrep(target_dir: Path, timeout_seconds: int = 120) -> dict[str, Any]:
     findings: list[dict[str, Any]] = []
     for item in payload.get("results", []):
         extra = item.get("extra", {})
+        check_id = str(item.get("check_id", "ARGUS-SEMGREP"))
         raw_sev = str(extra.get("severity", "INFO")).upper()
         severity = SEVERITY_MAP.get(raw_sev, "low")
         rel_path = str(item.get("path", ""))
@@ -74,8 +108,8 @@ def run_semgrep(target_dir: Path, timeout_seconds: int = 120) -> dict[str, Any]:
         findings.append(
             normalize_finding(
                 {
-                    "rule_id": str(item.get("check_id", "ARGUS-SEMGREP")),
-                    "category": "security",
+                    "rule_id": check_id,
+                    "category": _classify_category(check_id, extra),
                     "severity": severity,
                     "title": str(extra.get("message", "Static analysis finding"))[:255],
                     "file": rel_path,

@@ -1,24 +1,32 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import {
   Activity,
   AlertCircle,
   ArrowUpRight,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Clock,
   FileText,
+  KeyRound,
+  LayoutGrid,
+  Package,
   Play,
   RefreshCw,
   RotateCcw,
   ScanLine,
   Search,
+  Shield,
 } from "lucide-react";
 import { apiRequest, ApiError } from "@/lib/api";
 import { getToken } from "@/lib/auth";
 import AppShell from "@/components/layout/AppShell";
 import Modal from "@/components/ui/Modal";
+import ActivityRibbon, {
+  type ActivityPoint,
+} from "@/components/ui/ActivityRibbon";
+import ContextMeter, { type ContextItem } from "@/components/ui/ContextMeter";
 
 interface ProjectItem {
   id: string;
@@ -37,6 +45,7 @@ interface ScanItem {
   started_at: string | null;
   completed_at: string | null;
   created_at: string;
+  updated_at?: string;
 }
 
 interface ScanSummary {
@@ -45,12 +54,25 @@ interface ScanSummary {
   high_count: number;
   medium_count: number;
   low_count: number;
+  security_score: number | null;
+}
+
+interface ScanToolItem {
+  tool_name: string;
+  tool_version: string | null;
+  ruleset_version: string | null;
+  status: string;
 }
 
 interface ScanRow extends ScanItem {
   project_name: string;
   total_findings: number;
   critical_count: number;
+  high_count: number;
+  medium_count: number;
+  low_count: number;
+  security_score: number | null;
+  tools: ScanToolItem[];
 }
 
 type SortOption =
@@ -61,49 +83,196 @@ type SortOption =
   | "findings_desc"
   | "findings_asc";
 
+type QuickTab = "all" | "completed" | "running" | "queued" | "failed";
+
 const PAGE_SIZE = 10;
+
+const EXPECTED_SCANNERS = [
+  {
+    key: "semgrep",
+    category: "SAST",
+    label: "Semgrep Security Scanner",
+    shortLabel: "Semgrep",
+    icon: Shield,
+  },
+  {
+    key: "gitleaks",
+    category: "SECRETS",
+    label: "Credential & Secret Leak",
+    shortLabel: "Gitleaks",
+    icon: KeyRound,
+  },
+  {
+    key: "osv",
+    category: "DEPS",
+    label: "OSV Dependency Scanner",
+    shortLabel: "OSV Scanner",
+    icon: Package,
+  },
+] as const;
+
+function matchTool(
+  tools: ScanToolItem[],
+  scannerKey: string
+): ScanToolItem | null {
+  const norm = scannerKey.toLowerCase();
+  return (
+    tools.find((t) => {
+      const name = t.tool_name.toLowerCase();
+      if (norm === "osv") return name.includes("osv");
+      return name.includes(norm);
+    }) ?? null
+  );
+}
 
 function statusBadgeClass(status: string): string {
   switch (status.toLowerCase()) {
     case "completed":
-      return "border-emerald-900/80 bg-emerald-950/40 text-emerald-300";
+      return "border-emerald-900/70 bg-emerald-950/40 text-emerald-300";
     case "running":
-      return "border-blue-900/80 bg-blue-950/40 text-blue-300";
+      return "border-sky-900/70 bg-sky-950/40 text-sky-300";
     case "queued":
-      return "border-yellow-900/80 bg-yellow-950/40 text-yellow-300";
+      return "border-yellow-900/70 bg-yellow-950/40 text-yellow-300";
+    case "skipped":
+      return "border-zinc-700 bg-zinc-900 text-zinc-300";
     case "failed":
       return "border-red-900/80 bg-red-950/40 text-red-300";
     default:
-      return "border-zinc-800 bg-black text-zinc-400";
+      return "border-zinc-800 bg-zinc-900/70 text-zinc-400";
+  }
+}
+
+function statusDotClass(status: string): string {
+  switch (status.toLowerCase()) {
+    case "completed":
+      return "bg-emerald-400";
+    case "running":
+      return "bg-sky-400 animate-pulse";
+    case "queued":
+      return "bg-yellow-400";
+    case "failed":
+      return "bg-red-400";
+    case "skipped":
+      return "bg-zinc-500";
+    default:
+      return "bg-zinc-600";
   }
 }
 
 function formatDuration(ms: number | null): string {
   if (ms === null || ms === undefined || ms < 0) return "—";
   if (ms < 1000) return `${ms}ms`;
+  const totalSec = Math.floor(ms / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  if (mins > 0) {
+    return `${String(mins).padStart(2, "0")}m ${String(secs).padStart(2, "0")}s`;
+  }
   return `${(ms / 1000).toFixed(2)}s`;
 }
 
-function formatElapsed(startedAt: string | null, createdAt: string, nowMs: number): string {
+function formatElapsed(
+  startedAt: string | null,
+  createdAt: string,
+  nowMs: number
+): string {
   const ref = startedAt || createdAt;
   const startMs = new Date(ref).getTime();
   if (Number.isNaN(startMs)) return "—";
   const diffSec = Math.max(0, Math.floor((nowMs - startMs) / 1000));
   const mins = Math.floor(diffSec / 60);
   const secs = diffSec % 60;
-  if (mins > 0) return `${mins}m ${secs}s`;
-  return `${secs}s`;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+function formatShortDateTime(value: string | null): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString("en-US", {
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 function formatDateTime(value: string | null): string {
   if (!value) return "—";
-  return new Date(value).toLocaleString("id-ID", {
-    day: "2-digit",
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString("en-US", {
     month: "short",
+    day: "2-digit",
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+function SecurityScoreRing({ score }: { score: number | null }) {
+  const hasData = typeof score === "number" && Number.isFinite(score);
+  const radius = 36;
+  const circumference = 2 * Math.PI * radius;
+  const clamped = hasData ? Math.max(0, Math.min(10, score)) : 0;
+  const offset = hasData
+    ? circumference - (clamped / 10) * circumference
+    : circumference;
+
+  const strokeColor = !hasData
+    ? "#3f3f46"
+    : clamped >= 8
+    ? "#10b981"
+    : clamped >= 5
+    ? "#f59e0b"
+    : "#ef4444";
+
+  const textColor = !hasData
+    ? "text-zinc-500"
+    : clamped >= 8
+    ? "text-emerald-400"
+    : clamped >= 5
+    ? "text-amber-400"
+    : "text-red-400";
+
+  return (
+    <div className="flex flex-col items-center justify-center py-2">
+      <div className="relative h-24 w-24 flex items-center justify-center">
+        <svg
+          className="h-24 w-24 -rotate-90"
+          viewBox="0 0 88 88"
+          aria-hidden="true"
+        >
+          <circle
+            cx="44"
+            cy="44"
+            r={radius}
+            fill="none"
+            stroke="#27272a"
+            strokeWidth="6"
+          />
+          <circle
+            cx="44"
+            cy="44"
+            r={radius}
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth="6"
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={offset}
+            className="transition-all duration-500"
+          />
+        </svg>
+        <span
+          className={`absolute text-xl font-semibold tabular-nums ${textColor}`}
+        >
+          {hasData ? clamped.toFixed(1) : "—"}
+        </span>
+      </div>
+      <span className="mt-1.5 text-[11px] text-zinc-500">out of 10</span>
+    </div>
+  );
 }
 
 export default function ScansPage() {
@@ -111,32 +280,42 @@ export default function ScansPage() {
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [scans, setScans] = useState<ScanRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [selectedToolFilter, setSelectedToolFilter] = useState<string | null>(
+    null
+  );
 
-  // Live clock for active scan elapsed time
+  const inFlightRef = useRef(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  // Filters & sorting
+  const [quickTab, setQuickTab] = useState<QuickTab>("all");
   const [search, setSearch] = useState("");
-  const [projectFilter, setProjectFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
+  const [projectFilter, setProjectFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [dateFilter, setDateFilter] = useState("");
   const [sortBy, setSortBy] = useState<SortOption>("date_desc");
   const [page, setPage] = useState(1);
 
-  // Start Scan Modal
   const [modalOpen, setModalOpen] = useState(false);
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [startingScan, setStartingScan] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
 
   const loadAllScans = useCallback(
-    async (silent = false) => {
-      if (!silent) {
+    async (mode: "initial" | "refresh" | "poll" = "initial") => {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
+
+      if (mode === "initial") {
         setLoading(true);
         setError(null);
+      } else if (mode === "refresh") {
+        setRefreshing(true);
+        setError(null);
       }
+
       try {
         const projData = await apiRequest<{ projects: ProjectItem[] }>(
           "/projects"
@@ -150,10 +329,7 @@ export default function ScansPage() {
               const scanData = await apiRequest<{ scans: ScanItem[] }>(
                 `/projects/${project.id}/scans`
               );
-              return (scanData.scans ?? []).map((scan) => ({
-                project,
-                scan,
-              }));
+              return (scanData.scans ?? []).map((scan) => ({ project, scan }));
             } catch {
               return [];
             }
@@ -166,22 +342,57 @@ export default function ScansPage() {
           flatScans.map(async ({ project, scan }): Promise<ScanRow> => {
             let total_findings = 0;
             let critical_count = 0;
-            try {
-              const detail = await apiRequest<{ summary: ScanSummary | null }>(
-                `/scans/${scan.id}`
-              );
-              if (detail.summary) {
-                total_findings = detail.summary.total_findings;
-                critical_count = detail.summary.critical_count;
+            let high_count = 0;
+            let medium_count = 0;
+            let low_count = 0;
+            let security_score: number | null = null;
+            let tools: ScanToolItem[] = [];
+
+            const st = scan.status.toLowerCase();
+            if (st === "completed" || st === "running" || st === "queued") {
+              try {
+                const detail = await apiRequest<{
+                  summary: ScanSummary | null;
+                }>(`/scans/${scan.id}`);
+                if (detail.summary) {
+                  total_findings = detail.summary.total_findings;
+                  critical_count = detail.summary.critical_count;
+                  high_count = detail.summary.high_count;
+                  medium_count = detail.summary.medium_count;
+                  low_count = detail.summary.low_count;
+                  security_score =
+                    typeof detail.summary.security_score === "number"
+                      ? detail.summary.security_score
+                      : null;
+                }
+              } catch {
+                // Summary not available yet
               }
-            } catch {
-              // Keep 0 if summary not available yet
             }
+
+            if (st === "completed" || st === "running" || st === "queued") {
+              try {
+                const reportRes = await apiRequest<{
+                  report?: { tools?: ScanToolItem[] };
+                }>(`/scans/${scan.id}/report`);
+                if (Array.isArray(reportRes.report?.tools)) {
+                  tools = reportRes.report!.tools;
+                }
+              } catch {
+                // Worker has not reported tool metadata yet
+              }
+            }
+
             return {
               ...scan,
               project_name: project.name,
               total_findings,
               critical_count,
+              high_count,
+              medium_count,
+              low_count,
+              security_score,
+              tools,
             };
           })
         );
@@ -192,15 +403,17 @@ export default function ScansPage() {
           router.replace("/login");
           return;
         }
-        if (!silent) {
+        if (mode !== "poll") {
           setError(
             err instanceof ApiError
               ? err.message
-              : "Gagal memuat riwayat pemindaian dari backend."
+              : "Failed to load scan operations from the API."
           );
         }
       } finally {
-        if (!silent) setLoading(false);
+        inFlightRef.current = false;
+        if (mode === "initial") setLoading(false);
+        if (mode === "refresh") setRefreshing(false);
       }
     },
     [router]
@@ -212,35 +425,49 @@ export default function ScansPage() {
       router.replace("/login");
       return;
     }
-    loadAllScans(false);
+    loadAllScans("initial");
   }, [router.isReady, router, loadAllScans]);
 
   const activeScans = useMemo(
     () =>
-      scans.filter((s) => {
-        const st = s.status.toLowerCase();
-        return st === "queued" || st === "running";
-      }),
+      scans
+        .filter((s) => {
+          const st = s.status.toLowerCase();
+          return st === "queued" || st === "running";
+        })
+        .sort(
+          (a, b) =>
+            new Date(b.started_at || b.created_at).getTime() -
+            new Date(a.started_at || a.created_at).getTime()
+        ),
     [scans]
   );
 
-  // Poll backend and tick elapsed clock only while there are active scans
   useEffect(() => {
     if (activeScans.length === 0) return;
     const clockTimer = setInterval(() => setNowMs(Date.now()), 1000);
-    const pollTimer = setInterval(() => loadAllScans(true), 5000);
+    const pollTimer = setInterval(() => loadAllScans("poll"), 5000);
     return () => {
       clearInterval(clockTimer);
       clearInterval(pollTimer);
     };
   }, [activeScans.length, loadAllScans]);
 
+  const effectiveStatus = quickTab !== "all" ? quickTab : statusFilter;
+
   const filteredScans = useMemo(() => {
     const q = search.trim().toLowerCase();
     return [...scans]
       .filter((s) => {
-        if (projectFilter && s.project_id !== projectFilter) return false;
-        if (statusFilter && s.status.toLowerCase() !== statusFilter) return false;
+        if (projectFilter !== "all" && s.project_id !== projectFilter) {
+          return false;
+        }
+        if (
+          effectiveStatus !== "all" &&
+          s.status.toLowerCase() !== effectiveStatus
+        ) {
+          return false;
+        }
         if (dateFilter) {
           const d = new Date(s.created_at).toISOString().slice(0, 10);
           if (d !== dateFilter) return false;
@@ -262,8 +489,10 @@ export default function ScansPage() {
           case "duration_desc":
             return (b.duration_ms ?? -1) - (a.duration_ms ?? -1);
           case "duration_asc":
-            return (a.duration_ms ?? Number.MAX_SAFE_INTEGER) -
-              (b.duration_ms ?? Number.MAX_SAFE_INTEGER);
+            return (
+              (a.duration_ms ?? Number.MAX_SAFE_INTEGER) -
+              (b.duration_ms ?? Number.MAX_SAFE_INTEGER)
+            );
           case "findings_desc":
             return b.total_findings - a.total_findings;
           case "findings_asc":
@@ -276,20 +505,113 @@ export default function ScansPage() {
             );
         }
       });
-  }, [scans, search, projectFilter, statusFilter, dateFilter, sortBy]);
+  }, [scans, search, projectFilter, effectiveStatus, dateFilter, sortBy]);
 
-  const overview = useMemo(() => {
+  const scopedScans = useMemo(
+    () =>
+      scans.filter((s) =>
+        projectFilter === "all" ? true : s.project_id === projectFilter
+      ),
+    [scans, projectFilter]
+  );
+
+  const metrics = useMemo(() => {
+    const completed = scopedScans.filter(
+      (s) => s.status.toLowerCase() === "completed"
+    );
+    const failed = scopedScans.filter(
+      (s) => s.status.toLowerCase() === "failed"
+    );
+    const running = scopedScans.filter((s) => {
+      const st = s.status.toLowerCase();
+      return st === "running" || st === "queued";
+    });
+
+    const totals = completed.reduce(
+      (acc, s) => ({
+        total: acc.total + s.total_findings,
+        critical: acc.critical + s.critical_count,
+        high: acc.high + s.high_count,
+        medium: acc.medium + s.medium_count,
+        low: acc.low + s.low_count,
+      }),
+      { total: 0, critical: 0, high: 0, medium: 0, low: 0 }
+    );
+
+    const durations = completed
+      .map((s) => s.duration_ms)
+      .filter((d): d is number => typeof d === "number" && d >= 0);
+    const avgDurationMs =
+      durations.length > 0
+        ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length)
+        : null;
+
+    const scores = completed
+      .map((s) => s.security_score)
+      .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+    const score =
+      scores.length > 0
+        ? scores.reduce((a, b) => a + b, 0) / scores.length
+        : null;
+
+    const latestScan =
+      [...scopedScans].sort(
+        (a, b) =>
+          new Date(b.completed_at || b.started_at || b.created_at).getTime() -
+          new Date(a.completed_at || a.started_at || a.created_at).getTime()
+      )[0] ?? null;
+
     return {
-      total: filteredScans.length,
-      completed: filteredScans.filter(
-        (s) => s.status.toLowerCase() === "completed"
-      ).length,
-      running: filteredScans.filter((s) => s.status.toLowerCase() === "running")
-        .length,
-      failed: filteredScans.filter((s) => s.status.toLowerCase() === "failed")
-        .length,
+      totalScans: scopedScans.length,
+      completedCount: completed.length,
+      failedCount: failed.length,
+      runningCount: running.length,
+      totals,
+      avgDurationMs,
+      score,
+      latestScan,
     };
-  }, [filteredScans]);
+  }, [scopedScans]);
+
+  const findingsRibbonData: ActivityPoint[] = useMemo(() => {
+    return [...scopedScans]
+      .filter((s) => s.status.toLowerCase() === "completed")
+      .sort(
+        (a, b) =>
+          new Date(a.completed_at || a.started_at || a.created_at).getTime() -
+          new Date(b.completed_at || b.started_at || b.created_at).getTime()
+      )
+      .map((s) => ({
+        label: `${formatShortDateTime(
+          s.completed_at || s.started_at || s.created_at
+        )} · ${s.project_name}`,
+        value: s.total_findings,
+      }));
+  }, [scopedScans]);
+
+  const securityToolItems: ContextItem[] = useMemo(() => {
+    const tools = metrics.latestScan?.tools ?? [];
+    let completed = 0;
+    let running = 0;
+    let skipped = 0;
+    let failed = 0;
+
+    EXPECTED_SCANNERS.forEach((scanner) => {
+      const matched = matchTool(tools, scanner.key);
+      const st = matched?.status.toLowerCase() ?? "";
+      if (st === "completed") completed += 1;
+      else if (st === "running" || st === "queued") running += 1;
+      else if (st === "skipped") skipped += 1;
+      else if (st === "failed") failed += 1;
+    });
+
+    return [
+      { label: "Completed", tokens: completed, color: "#10b981" },
+      { label: "Running / Queued", tokens: running, color: "#38bdf8" },
+      { label: "Skipped", tokens: skipped, color: "#71717a" },
+      { label: "Failed", tokens: failed, color: "#ef4444" },
+    ];
+  }, [metrics.latestScan]);
 
   const totalPages = Math.max(1, Math.ceil(filteredScans.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
@@ -299,15 +621,17 @@ export default function ScansPage() {
   );
 
   const hasActiveFilter =
+    quickTab !== "all" ||
     Boolean(search.trim()) ||
-    Boolean(projectFilter) ||
-    Boolean(statusFilter) ||
+    projectFilter !== "all" ||
+    statusFilter !== "all" ||
     Boolean(dateFilter);
 
   function resetFilters() {
+    setQuickTab("all");
     setSearch("");
-    setProjectFilter("");
-    setStatusFilter("");
+    setProjectFilter("all");
+    setStatusFilter("all");
     setDateFilter("");
     setPage(1);
   }
@@ -334,9 +658,12 @@ export default function ScansPage() {
       );
       setModalOpen(false);
       setSuccessMessage(
-        `Scan baru berhasil dibuat (ID: ${res.scan.id.slice(0, 8)}..., status: ${res.scan.status}).`
+        `Scan queued successfully (ID: ${res.scan.id.slice(
+          0,
+          8
+        )}..., status: ${res.scan.status}).`
       );
-      await loadAllScans(false);
+      await loadAllScans("refresh");
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         router.replace("/login");
@@ -345,7 +672,7 @@ export default function ScansPage() {
       setStartError(
         err instanceof ApiError
           ? err.message
-          : "Gagal memulai scan baru. Pastikan proyek siap dianalisis."
+          : "Failed to start scan. Please verify the selected project."
       );
     } finally {
       setStartingScan(false);
@@ -354,41 +681,70 @@ export default function ScansPage() {
 
   const selectedProject = projects.find((p) => p.id === selectedProjectId);
 
+  const ribbonColor =
+    metrics.totals.critical > 0
+      ? "#ef4444"
+      : metrics.totals.high > 0
+      ? "#f97316"
+      : metrics.totals.medium > 0
+      ? "#eab308"
+      : "#10b981";
+
   return (
-    <AppShell title="Scans">
-      <div className="space-y-6">
-        {/* Header & Scan Control */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <AppShell title="Scans" action={<></>}>
+      <div className="space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold text-white">Scans</h2>
-            <p className="text-xs text-zinc-400 mt-1">
-              Monitor and manage your project analysis activities.
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="text-2xl font-semibold tracking-tight text-white">
+                Scan Console.
+              </h1>
+              <span className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400 tabular-nums">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    activeScans.length > 0
+                      ? "bg-sky-400 animate-pulse"
+                      : "bg-zinc-600"
+                  }`}
+                />
+                {activeScans.length} active{" "}
+                {activeScans.length === 1 ? "scan" : "scans"}
+              </span>
+              {metrics.latestScan &&
+                metrics.latestScan.status.toLowerCase() === "completed" && (
+                  <Link
+                    href={`/reports/${metrics.latestScan.id}`}
+                    className="inline-flex items-center gap-1 text-[11px] text-sky-400 hover:text-sky-300 transition"
+                  >
+                    <span>View latest report</span>
+                    <ArrowUpRight className="h-3 w-3" />
+                  </Link>
+                )}
+            </div>
+            <p className="mt-1 text-xs text-zinc-400">
+              Monitor and manage your software security analysis.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-[11px] text-zinc-300 tabular-nums">
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  activeScans.length > 0
-                    ? "bg-blue-400 animate-pulse"
-                    : "bg-zinc-600"
-                }`}
-              />
-              {activeScans.length} aktif
-            </span>
+
+          <div className="flex items-center gap-2 self-start sm:self-auto">
             <button
               type="button"
-              disabled={loading}
-              onClick={() => loadAllScans(false)}
-              className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-3.5 text-xs text-zinc-200 hover:border-zinc-600 hover:text-white disabled:opacity-50 transition"
+              disabled={loading || refreshing}
+              onClick={() => loadAllScans("refresh")}
+              className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-3.5 text-xs text-zinc-200 hover:border-zinc-700 hover:text-white disabled:opacity-50 transition"
             >
-              <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${
+                  loading || refreshing ? "animate-spin" : ""
+                }`}
+                strokeWidth={1.5}
+              />
               <span>Refresh</span>
             </button>
             <button
               type="button"
               onClick={openStartModal}
-              className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 text-xs font-semibold text-black hover:bg-zinc-200 transition"
+              className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-white px-4 text-xs font-semibold text-black hover:bg-zinc-200 transition"
             >
               <Play className="h-3.5 w-3.5" strokeWidth={2} />
               <span>Start Scan</span>
@@ -396,230 +752,410 @@ export default function ScansPage() {
           </div>
         </div>
 
-        {/* Alerts */}
         {error && (
-          <div className="flex items-start gap-2.5 rounded-xl border border-red-900/80 bg-red-950/40 px-4 py-3 text-xs text-red-200">
+          <div className="flex items-start gap-2.5 rounded-xl border border-red-900/80 bg-red-950/30 px-4 py-3 text-xs text-red-200">
             <AlertCircle className="h-4 w-4 shrink-0 text-red-400 mt-0.5" />
             <span>{error}</span>
           </div>
         )}
         {successMessage && (
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-900/80 bg-emerald-950/40 px-4 py-3 text-xs text-emerald-200">
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-900/70 bg-emerald-950/30 px-4 py-3 text-xs text-emerald-200">
             <span>{successMessage}</span>
             <button
               type="button"
               onClick={() => setSuccessMessage(null)}
               className="text-[11px] text-zinc-400 hover:text-white transition"
             >
-              Tutup
+              Dismiss
             </button>
           </div>
         )}
 
-        {/* 01 — Scan Overview */}
-        <section className="space-y-2.5">
-          <div className="flex items-center gap-2 text-[11px] uppercase tracking-wider text-zinc-500">
-            <span className="font-mono text-zinc-400">01</span>
-            <span>Scan Overview</span>
-          </div>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-4 sm:p-5">
-              <p className="text-[11px] text-zinc-500">Total Scans</p>
-              <p className="mt-2 text-2xl font-semibold text-white tabular-nums">
-                {loading ? "—" : overview.total}
-              </p>
-            </div>
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-4 sm:p-5">
-              <p className="text-[11px] text-zinc-500">Completed</p>
-              <p
-                className={`mt-2 text-2xl font-semibold tabular-nums ${
-                  overview.completed > 0 ? "text-emerald-400" : "text-white"
+        <div className="rounded-xl border border-zinc-800/90 bg-zinc-950 px-2 py-1.5 flex items-center gap-1.5 overflow-x-auto">
+          {(
+            [
+              { id: "all", label: "All" },
+              { id: "completed", label: "Completed" },
+              { id: "running", label: "Running" },
+              { id: "queued", label: "Queued" },
+              { id: "failed", label: "Failed" },
+            ] as const
+          ).map((tab) => {
+            const active = quickTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setQuickTab(tab.id);
+                  setStatusFilter("all");
+                  setPage(1);
+                }}
+                className={`h-7 rounded-lg px-3 text-xs whitespace-nowrap transition ${
+                  active
+                    ? "bg-zinc-800 text-white font-medium"
+                    : "text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900"
                 }`}
               >
-                {loading ? "—" : overview.completed}
-              </p>
-            </div>
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-4 sm:p-5">
-              <p className="text-[11px] text-zinc-500">Running</p>
-              <p
-                className={`mt-2 text-2xl font-semibold tabular-nums ${
-                  overview.running > 0 ? "text-blue-400" : "text-white"
-                }`}
-              >
-                {loading ? "—" : overview.running}
-              </p>
-            </div>
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-4 sm:p-5">
-              <p className="text-[11px] text-zinc-500">Failed</p>
-              <p
-                className={`mt-2 text-2xl font-semibold tabular-nums ${
-                  overview.failed > 0 ? "text-red-400" : "text-white"
-                }`}
-              >
-                {loading ? "—" : overview.failed}
-              </p>
-            </div>
-          </div>
-        </section>
+                {tab.label}
+              </button>
+            );
+          })}
 
-        {/* 02 — Active Scan Monitor */}
-        <section className="space-y-2.5">
-          <div className="flex items-center gap-2 text-[11px] uppercase tracking-wider text-zinc-500">
-            <span className="font-mono text-zinc-400">02</span>
-            <span>Active Scan Monitor</span>
+          <span className="h-4 w-px bg-zinc-800 mx-1 shrink-0" />
+
+          <button
+            type="button"
+            onClick={() => {
+              setProjectFilter("all");
+              setPage(1);
+            }}
+            className={`h-7 rounded-lg px-3 text-xs whitespace-nowrap transition ${
+              projectFilter === "all"
+                ? "bg-zinc-800/70 text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900"
+            }`}
+          >
+            All Projects
+          </button>
+
+          {projects.map((p) => {
+            const active = projectFilter === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => {
+                  setProjectFilter(p.id);
+                  setPage(1);
+                }}
+                className={`h-7 rounded-lg px-3 text-xs whitespace-nowrap transition ${
+                  active
+                    ? "bg-zinc-800 text-white font-medium"
+                    : "text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900"
+                }`}
+              >
+                {p.name}
+              </button>
+            );
+          })}
+        </div>
+
+        <section className="rounded-2xl border border-zinc-800/90 bg-zinc-950/60 p-4 sm:p-5 space-y-5">
+          <div className="flex items-start gap-3">
+            <span className="h-8 w-8 rounded-lg border border-zinc-800 bg-black flex items-center justify-center shrink-0">
+              <LayoutGrid className="h-4 w-4 text-zinc-300" strokeWidth={1.5} />
+            </span>
+            <div>
+              <h2 className="text-sm font-semibold text-white">
+                Security Overview
+              </h2>
+              <p className="text-[11px] text-zinc-500 mt-0.5">
+                Consolidated scan status and findings posture across your
+                projects.
+              </p>
+            </div>
           </div>
 
-          {loading ? (
-            <div className="h-24 rounded-2xl border border-zinc-800 bg-zinc-950 animate-pulse" />
-          ) : activeScans.length === 0 ? (
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-950 px-5 py-4 flex items-center gap-3 text-xs text-zinc-400">
-              <Activity className="h-4 w-4 text-zinc-600 shrink-0" strokeWidth={1.5} />
-              <span>
-                No active scans. All analysis processes are currently idle.
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+            <div className="lg:col-span-3 rounded-xl border border-zinc-800/90 bg-zinc-950 p-4 flex flex-col justify-between">
+              <p className="text-[10px] uppercase tracking-wider text-zinc-500">
+                Security Score
+              </p>
+              {loading ? (
+                <div className="h-24 rounded-lg bg-zinc-900 animate-pulse my-2" />
+              ) : (
+                <SecurityScoreRing score={metrics.score} />
+              )}
+              <div className="flex items-center justify-between text-[11px] text-zinc-500 pt-2 border-t border-zinc-900">
+                <span>Posture</span>
+                <span
+                  className={
+                    metrics.score === null
+                      ? "text-zinc-500"
+                      : metrics.score >= 8
+                      ? "text-emerald-400"
+                      : metrics.score >= 5
+                      ? "text-amber-400"
+                      : "text-red-400"
+                  }
+                >
+                  {metrics.score === null
+                    ? "Pending"
+                    : metrics.score >= 8
+                    ? "Strong"
+                    : metrics.score >= 5
+                    ? "Moderate"
+                    : "At Risk"}
+                </span>
+              </div>
+            </div>
+
+            <div className="lg:col-span-6 flex flex-col gap-2">
+              {loading ? (
+                <div className="h-full min-h-[212px] rounded-xl border border-zinc-800/90 bg-zinc-950 animate-pulse" />
+              ) : findingsRibbonData.length === 0 ? (
+                <div className="h-full min-h-[212px] rounded-xl border border-dashed border-zinc-800/90 bg-zinc-950 p-6 flex flex-col items-center justify-center text-center gap-1.5">
+                  <ScanLine
+                    className="h-5 w-5 text-zinc-600"
+                    strokeWidth={1.5}
+                  />
+                  <p className="text-xs font-medium text-zinc-300">
+                    Belum ada scan yang selesai
+                  </p>
+                  <p className="text-[11px] text-zinc-500">
+                    Tren temuan akan tampil setelah ada hasil scan selesai dari
+                    backend.
+                  </p>
+                </div>
+              ) : (
+                <ActivityRibbon
+                  data={findingsRibbonData}
+                  label="Total Findings Trend"
+                  unit={`findings · ${metrics.totals.critical} crit · ${metrics.totals.high} high · ${metrics.totals.medium} med · ${metrics.totals.low} low`}
+                  color={ribbonColor}
+                  height={92}
+                  showDelta={findingsRibbonData.length > 1}
+                  className="h-full flex flex-col justify-between"
+                />
+              )}
+            </div>
+
+            <div className="lg:col-span-3 flex flex-col gap-3">
+              <div className="flex-1 rounded-xl border border-zinc-800/90 bg-zinc-950 p-4 flex flex-col justify-between">
+                <p className="text-[10px] uppercase tracking-wider text-zinc-500">
+                  Completed Scans
+                </p>
+                <div className="flex items-baseline gap-2 mt-2">
+                  <p className="text-3xl font-semibold text-emerald-400 tabular-nums leading-none">
+                    {loading ? "—" : metrics.completedCount}
+                  </p>
+                  <span className="text-xs text-zinc-500 tabular-nums">
+                    / {metrics.totalScans} total
+                  </span>
+                </div>
+                <p className="text-[11px] text-zinc-500 mt-2 tabular-nums">
+                  Avg duration: {formatDuration(metrics.avgDurationMs)}
+                  {metrics.failedCount > 0
+                    ? ` · ${metrics.failedCount} failed`
+                    : ""}
+                </p>
+              </div>
+
+              <div className="flex-1 rounded-xl border border-zinc-800/90 bg-zinc-950 p-4 flex flex-col justify-between">
+                <p className="text-[10px] uppercase tracking-wider text-zinc-500">
+                  Scan Activity
+                </p>
+                <div className="flex items-center gap-2 mt-2">
+                  <span
+                    className={`h-2.5 w-2.5 rounded-full ${
+                      metrics.runningCount > 0
+                        ? "bg-sky-400 animate-pulse"
+                        : "bg-emerald-400"
+                    }`}
+                  />
+                  <span
+                    className={`text-lg font-semibold ${
+                      metrics.runningCount > 0
+                        ? "text-sky-400"
+                        : "text-emerald-400"
+                    }`}
+                  >
+                    {metrics.runningCount > 0 ? "Scanning" : "Idle"}
+                  </span>
+                </div>
+                <p className="text-[11px] text-zinc-500 mt-2 tabular-nums">
+                  {activeScans.length > 0
+                    ? `${activeScans.length} active · auto-refresh 5s`
+                    : metrics.latestScan
+                    ? `Last: ${formatShortDateTime(
+                        metrics.latestScan.completed_at ||
+                          metrics.latestScan.created_at
+                      )}`
+                    : "No scans yet"}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-2 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-white">Scan Health</h3>
+              <span className="text-[11px] text-zinc-500">
+                {metrics.latestScan
+                  ? `Latest scan: ${metrics.latestScan.project_name}`
+                  : "Awaiting first scan"}
               </span>
             </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {activeScans.map((scan) => {
-                const isRunning = scan.status.toLowerCase() === "running";
-                return (
+
+            {activeScans.length > 0 && (
+              <div className="space-y-2.5">
+                {activeScans.map((scan) => (
                   <div
                     key={scan.id}
-                    className="rounded-2xl border border-zinc-800 bg-zinc-950 p-4 space-y-3"
+                    className="rounded-xl border border-sky-900/60 bg-sky-950/20 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <Link
-                          href={`/scans/${scan.id}`}
-                          className="text-sm font-medium text-white hover:underline underline-offset-4 truncate block"
-                        >
-                          {scan.project_name}
-                        </Link>
-                        <p className="text-[11px] font-mono text-zinc-500 mt-0.5 truncate">
-                          {scan.id}
-                        </p>
-                      </div>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Activity
+                        className="h-4 w-4 text-sky-400 shrink-0 animate-pulse"
+                        strokeWidth={1.75}
+                      />
+                      <span className="font-medium text-white truncate">
+                        {scan.project_name}
+                      </span>
                       <span
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] uppercase tracking-wider shrink-0 ${statusBadgeClass(
+                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] capitalize ${statusBadgeClass(
                           scan.status
                         )}`}
                       >
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            isRunning
-                              ? "bg-blue-400 animate-pulse"
-                              : "bg-yellow-400"
-                          }`}
-                        />
                         {scan.status}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between text-[11px] text-zinc-400 pt-2 border-t border-zinc-800/80">
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="h-3 w-3" strokeWidth={1.5} />
-                        Started: {formatDateTime(scan.started_at || scan.created_at)}
-                      </span>
-                      <span className="font-mono text-zinc-200 tabular-nums">
-                        Elapsed: {formatElapsed(scan.started_at, scan.created_at, nowMs)}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between text-[11px] text-zinc-500">
+                    <div className="flex items-center gap-4 text-[11px] text-zinc-300 font-mono tabular-nums shrink-0">
                       <span>
-                        {isRunning
-                          ? "Analisis sedang berjalan di worker..."
-                          : "Menunggu giliran worker..."}
+                        Elapsed:{" "}
+                        {formatElapsed(scan.started_at, scan.created_at, nowMs)}
                       </span>
                       <Link
                         href={`/scans/${scan.id}`}
-                        className="text-zinc-200 hover:text-white inline-flex items-center gap-1"
+                        className="text-sky-400 hover:text-sky-300 inline-flex items-center gap-1 font-sans"
                       >
                         <span>Monitor</span>
-                        <ArrowUpRight className="h-3 w-3" strokeWidth={1.5} />
+                        <ArrowUpRight className="h-3 w-3" />
                       </Link>
                     </div>
                   </div>
-                );
-              })}
+                ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 items-start">
+              <div className="xl:col-span-4">
+                <ContextMeter
+                  title="Security Tools"
+                  unitLabel="tools"
+                  collapsedSuffix="reported"
+                  remainingLabel="Not reported"
+                  overLabel="Unexpected"
+                  limit={EXPECTED_SCANNERS.length}
+                  segments={48}
+                  defaultOpen={true}
+                  showRemaining={true}
+                  surfaceColor="#09090b"
+                  color="#fafafa"
+                  duration={360}
+                  width="100%"
+                  radius={16}
+                  items={securityToolItems}
+                  onSelect={(item) =>
+                    setSelectedToolFilter(item ? item.label.toLowerCase() : null)
+                  }
+                />
+              </div>
+
+              <div className="xl:col-span-8 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {EXPECTED_SCANNERS.map((scanner) => {
+                  const Icon = scanner.icon;
+                  const matched = metrics.latestScan
+                    ? matchTool(metrics.latestScan.tools, scanner.key)
+                    : null;
+                  const hasActual = Boolean(matched);
+                  const statusText = hasActual
+                    ? matched!.status
+                    : metrics.latestScan
+                    ? "not reported"
+                    : "idle";
+
+                  const isHighlighted =
+                    !selectedToolFilter ||
+                    (selectedToolFilter.includes("running")
+                      ? statusText === "running" || statusText === "queued"
+                      : statusText === selectedToolFilter);
+
+                  return (
+                    <div
+                      key={scanner.key}
+                      className={`rounded-xl border bg-zinc-950 p-4 flex flex-col justify-between gap-3 transition ${
+                        isHighlighted
+                          ? "border-zinc-800/90 hover:border-zinc-700 opacity-100"
+                          : "border-zinc-900 opacity-45"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-zinc-500">
+                          <Icon className="h-3.5 w-3.5" strokeWidth={1.5} />
+                          {scanner.category}
+                        </span>
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            hasActual
+                              ? statusDotClass(matched!.status)
+                              : "bg-zinc-700"
+                          }`}
+                          title={statusText}
+                        />
+                      </div>
+
+                      <div className="space-y-0.5">
+                        <p className="text-xs font-semibold text-white truncate">
+                          {scanner.label}
+                        </p>
+                        <p className="text-sm font-medium text-zinc-200 capitalize tabular-nums">
+                          {statusText}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center justify-between text-[11px] text-zinc-500 tabular-nums pt-2 border-t border-zinc-900">
+                        <span className="font-mono">
+                          {matched?.tool_version
+                            ? `v${matched.tool_version}`
+                            : "—"}
+                        </span>
+                        <span>
+                          {metrics.latestScan
+                            ? formatShortDateTime(
+                                metrics.latestScan.completed_at ||
+                                  metrics.latestScan.created_at
+                              )
+                            : "—"}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          )}
+          </div>
         </section>
 
-        {/* 03 — Scan History */}
         <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-[11px] uppercase tracking-wider text-zinc-500">
-              <span className="font-mono text-zinc-400">03</span>
-              <span>Scan History</span>
-            </div>
-            {hasActiveFilter && (
-              <button
-                type="button"
-                onClick={resetFilters}
-                className="inline-flex items-center gap-1 text-[11px] text-zinc-300 hover:text-white transition"
-              >
-                <RotateCcw className="h-3 w-3" strokeWidth={1.5} />
-                <span>Reset Filters</span>
-              </button>
-            )}
-          </div>
-
-          {/* Search & Filters */}
-          <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-4 grid grid-cols-1 md:grid-cols-12 gap-3">
-            <div className="md:col-span-4 relative">
-              <Search
-                className="h-3.5 w-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                strokeWidth={1.5}
-              />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
-                  setPage(1);
-                }}
-                placeholder="Cari proyek atau Scan ID..."
-                className="w-full h-9 rounded-lg border border-zinc-800 bg-black pl-9 pr-3 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-zinc-500 focus:outline-none transition"
-              />
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-white">Scan History</h2>
+              <span className="text-[11px] text-zinc-500 tabular-nums">
+                · {filteredScans.length}{" "}
+                {filteredScans.length === 1 ? "record" : "records"}
+              </span>
             </div>
 
-            <div className="md:col-span-2">
-              <select
-                value={projectFilter}
-                onChange={(e) => {
-                  setProjectFilter(e.target.value);
-                  setPage(1);
-                }}
-                aria-label="Filter proyek"
-                className="w-full h-9 rounded-lg border border-zinc-800 bg-black px-3 text-xs text-zinc-100 focus:border-zinc-500 focus:outline-none"
-              >
-                <option value="">Semua Proyek</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 sm:w-56">
+                <Search
+                  className="h-3.5 w-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  strokeWidth={1.5}
+                />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                  }}
+                  placeholder="Search project or ID..."
+                  className="w-full h-8 rounded-lg border border-zinc-800 bg-zinc-950 pl-8 pr-3 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-600 focus:outline-none transition"
+                />
+              </div>
 
-            <div className="md:col-span-2">
-              <select
-                value={statusFilter}
-                onChange={(e) => {
-                  setStatusFilter(e.target.value);
-                  setPage(1);
-                }}
-                aria-label="Filter status"
-                className="w-full h-9 rounded-lg border border-zinc-800 bg-black px-3 text-xs text-zinc-100 focus:border-zinc-500 focus:outline-none"
-              >
-                <option value="">Semua Status</option>
-                <option value="completed">Completed</option>
-                <option value="running">Running</option>
-                <option value="queued">Queued</option>
-                <option value="failed">Failed</option>
-              </select>
-            </div>
-
-            <div className="md:col-span-2">
               <input
                 type="date"
                 value={dateFilter}
@@ -627,33 +1163,56 @@ export default function ScansPage() {
                   setDateFilter(e.target.value);
                   setPage(1);
                 }}
-                aria-label="Filter tanggal"
-                className="w-full h-9 rounded-lg border border-zinc-800 bg-black px-3 text-xs text-zinc-100 focus:border-zinc-500 focus:outline-none"
+                aria-label="Filter by date"
+                className="h-8 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 text-xs text-zinc-200 focus:border-zinc-600 focus:outline-none"
               />
-            </div>
 
-            <div className="md:col-span-2">
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as SortOption)}
-                aria-label="Urutkan scan"
-                className="w-full h-9 rounded-lg border border-zinc-800 bg-black px-3 text-xs text-zinc-100 focus:border-zinc-500 focus:outline-none"
-              >
-                <option value="date_desc">Terbaru</option>
-                <option value="date_asc">Terlama</option>
-                <option value="duration_desc">Durasi Terlama</option>
-                <option value="duration_asc">Durasi Tercepat</option>
-                <option value="findings_desc">Findings Terbanyak</option>
-                <option value="findings_asc">Findings Tersedikit</option>
-              </select>
+              <div className="relative">
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as SortOption)}
+                  aria-label="Sort scans"
+                  className="appearance-none h-8 rounded-lg border border-zinc-800 bg-zinc-950 pl-2.5 pr-7 text-xs text-zinc-200 focus:border-zinc-600 focus:outline-none cursor-pointer"
+                >
+                  <option value="date_desc" className="bg-zinc-950">
+                    Newest first
+                  </option>
+                  <option value="date_asc" className="bg-zinc-950">
+                    Oldest first
+                  </option>
+                  <option value="duration_desc" className="bg-zinc-950">
+                    Longest duration
+                  </option>
+                  <option value="duration_asc" className="bg-zinc-950">
+                    Shortest duration
+                  </option>
+                  <option value="findings_desc" className="bg-zinc-950">
+                    Most findings
+                  </option>
+                  <option value="findings_asc" className="bg-zinc-950">
+                    Least findings
+                  </option>
+                </select>
+                <ChevronDown className="h-3.5 w-3.5 text-zinc-500 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+
+              {hasActiveFilter && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="h-8 inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 text-xs text-zinc-300 hover:border-zinc-600 hover:text-white transition"
+                >
+                  <RotateCcw className="h-3 w-3" strokeWidth={1.5} />
+                  <span>Reset</span>
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Table */}
-          <div className="rounded-2xl border border-zinc-800 bg-zinc-950 overflow-hidden">
+          <div className="rounded-xl border border-zinc-800/90 bg-zinc-950 overflow-hidden">
             {loading ? (
-              <div className="p-6 space-y-3">
-                {Array.from({ length: 5 }).map((_, i) => (
+              <div className="p-5 space-y-2.5">
+                {Array.from({ length: 4 }).map((_, i) => (
                   <div
                     key={i}
                     className="h-10 rounded-lg bg-zinc-900 animate-pulse"
@@ -666,11 +1225,9 @@ export default function ScansPage() {
                   className="h-7 w-7 text-zinc-600 mx-auto"
                   strokeWidth={1.5}
                 />
-                <p className="text-sm font-medium text-zinc-200">
-                  No scans available.
-                </p>
+                <p className="text-sm font-medium text-white">No scans yet</p>
                 <p className="text-xs text-zinc-500">
-                  Start your first project scan to see analysis results here.
+                  Start your first project scan to populate the operations log.
                 </p>
                 <button
                   type="button"
@@ -684,15 +1241,14 @@ export default function ScansPage() {
             ) : filteredScans.length === 0 ? (
               <div className="p-12 text-center space-y-2">
                 <Search
-                  className="h-7 w-7 text-zinc-600 mx-auto"
+                  className="h-6 w-6 text-zinc-600 mx-auto"
                   strokeWidth={1.5}
                 />
-                <p className="text-sm font-medium text-zinc-200">
-                  Tidak ada scan yang sesuai dengan filter
+                <p className="text-sm font-medium text-white">
+                  No matching scans found
                 </p>
                 <p className="text-xs text-zinc-500">
-                  Ubah kata kunci pencarian atau reset filter untuk melihat
-                  seluruh riwayat.
+                  Try adjusting your search query or filters.
                 </p>
                 <button
                   type="button"
@@ -700,7 +1256,7 @@ export default function ScansPage() {
                   className="mt-2 h-8 inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 text-xs text-zinc-100 hover:border-zinc-500 transition"
                 >
                   <RotateCcw className="h-3 w-3" strokeWidth={1.5} />
-                  <span>Reset Filters</span>
+                  <span>Clear Filters</span>
                 </button>
               </div>
             ) : (
@@ -708,127 +1264,130 @@ export default function ScansPage() {
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr className="border-b border-zinc-800/80 bg-black/50 text-[10px] uppercase tracking-wider text-zinc-500">
-                        <th className="py-3 px-4 font-medium">Scan ID</th>
-                        <th className="py-3 px-4 font-medium">Project</th>
-                        <th className="py-3 px-4 font-medium">Status</th>
-                        <th className="py-3 px-4 font-medium">Started At</th>
-                        <th className="py-3 px-4 font-medium">Completed At</th>
-                        <th className="py-3 px-4 font-medium">Duration</th>
-                        <th className="py-3 px-4 font-medium text-right">
+                      <tr className="border-b border-zinc-800 bg-black/50 text-[10px] uppercase tracking-wider text-zinc-500">
+                        <th className="py-2.5 px-3.5 font-medium">Project</th>
+                        <th className="py-2.5 px-3 font-medium">Scan ID</th>
+                        <th className="py-2.5 px-3 font-medium">Status</th>
+                        <th className="py-2.5 px-3 font-medium">Date</th>
+                        <th className="py-2.5 px-3 font-medium">Duration</th>
+                        <th className="py-2.5 px-3 font-medium text-right">
                           Findings
                         </th>
-                        <th className="py-3 px-4 font-medium text-right">
-                          Critical
+                        <th className="py-2.5 px-3 font-medium text-right">
+                          Crit
                         </th>
-                        <th className="py-3 px-4 font-medium text-right">
+                        <th className="py-2.5 px-3.5 font-medium text-right">
                           Actions
                         </th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-zinc-800/80 text-xs">
-                      {paginatedScans.map((scan) => (
-                        <tr
-                          key={scan.id}
-                          className="hover:bg-zinc-900/40 transition"
-                        >
-                          <td className="py-3 px-4 font-mono text-[11px] text-zinc-300 whitespace-nowrap">
-                            <Link
-                              href={`/scans/${scan.id}`}
-                              className="hover:text-white hover:underline underline-offset-4"
-                            >
-                              {scan.id.slice(0, 8)}...
-                            </Link>
-                          </td>
-                          <td className="py-3 px-4 font-medium text-white whitespace-nowrap">
-                            <Link
-                              href={`/projects/${scan.project_id}`}
-                              className="hover:underline underline-offset-4"
-                            >
-                              {scan.project_name}
-                            </Link>
-                          </td>
-                          <td className="py-3 px-4 whitespace-nowrap">
-                            <span
-                              className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10px] uppercase tracking-wider ${statusBadgeClass(
-                                scan.status
-                              )}`}
-                            >
-                              {scan.status}
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-zinc-400 whitespace-nowrap tabular-nums">
-                            {formatDateTime(scan.started_at || scan.created_at)}
-                          </td>
-                          <td className="py-3 px-4 text-zinc-400 whitespace-nowrap tabular-nums">
-                            {formatDateTime(scan.completed_at)}
-                          </td>
-                          <td className="py-3 px-4 text-zinc-300 whitespace-nowrap tabular-nums">
-                            {formatDuration(scan.duration_ms)}
-                          </td>
-                          <td className="py-3 px-4 text-right text-zinc-100 font-medium tabular-nums">
-                            {scan.status.toLowerCase() === "completed"
-                              ? scan.total_findings
-                              : "—"}
-                          </td>
-                          <td
-                            className={`py-3 px-4 text-right tabular-nums ${
-                              scan.status.toLowerCase() === "completed" &&
-                              scan.critical_count > 0
-                                ? "text-red-400 font-semibold"
-                                : "text-zinc-500"
-                            }`}
+                    <tbody className="divide-y divide-zinc-800/70 text-xs">
+                      {paginatedScans.map((scan) => {
+                        const isCompleted =
+                          scan.status.toLowerCase() === "completed";
+                        return (
+                          <tr
+                            key={scan.id}
+                            className="hover:bg-zinc-900/40 transition"
                           >
-                            {scan.status.toLowerCase() === "completed"
-                              ? scan.critical_count
-                              : "—"}
-                          </td>
-                          <td className="py-3 px-4 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1.5">
+                            <td className="py-3 px-3.5 font-medium text-white whitespace-nowrap">
                               <Link
                                 href={`/scans/${scan.id}`}
-                                className="h-7 inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-black px-2.5 text-[11px] text-zinc-200 hover:border-zinc-500 hover:text-white transition"
+                                className="hover:underline underline-offset-4"
                               >
-                                <span>Detail</span>
-                                <ArrowUpRight
-                                  className="h-3 w-3"
-                                  strokeWidth={1.5}
-                                />
+                                {scan.project_name}
                               </Link>
-                              {scan.status.toLowerCase() === "completed" && (
+                            </td>
+                            <td className="py-3 px-3 font-mono text-[11px] text-zinc-400 whitespace-nowrap">
+                              <Link
+                                href={`/scans/${scan.id}`}
+                                className="hover:text-zinc-200 transition"
+                              >
+                                {scan.id.slice(0, 8)}...
+                              </Link>
+                            </td>
+                            <td className="py-3 px-3 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] capitalize ${statusBadgeClass(
+                                  scan.status
+                                )}`}
+                              >
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full ${statusDotClass(
+                                    scan.status
+                                  )}`}
+                                />
+                                {scan.status}
+                              </span>
+                            </td>
+                            <td className="py-3 px-3 text-zinc-400 whitespace-nowrap tabular-nums">
+                              {formatShortDateTime(
+                                scan.completed_at ||
+                                  scan.started_at ||
+                                  scan.created_at
+                              )}
+                            </td>
+                            <td className="py-3 px-3 text-zinc-300 font-mono text-[11px] whitespace-nowrap tabular-nums">
+                              {formatDuration(scan.duration_ms)}
+                            </td>
+                            <td className="py-3 px-3 text-right font-medium text-zinc-100 tabular-nums">
+                              {isCompleted ? scan.total_findings : "—"}
+                            </td>
+                            <td
+                              className={`py-3 px-3 text-right tabular-nums ${
+                                isCompleted && scan.critical_count > 0
+                                  ? "text-red-400 font-semibold"
+                                  : "text-zinc-500"
+                              }`}
+                            >
+                              {isCompleted ? scan.critical_count : "—"}
+                            </td>
+                            <td className="py-3 px-3.5 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
                                 <Link
-                                  href={`/reports/${scan.id}`}
-                                  className="h-7 inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-black px-2.5 text-[11px] text-zinc-300 hover:border-zinc-500 hover:text-white transition"
+                                  href={`/scans/${scan.id}`}
+                                  className="h-7 inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-black px-2.5 text-[11px] text-zinc-200 hover:border-zinc-600 hover:text-white transition"
                                 >
-                                  <FileText
+                                  <span>Detail</span>
+                                  <ArrowUpRight
                                     className="h-3 w-3"
                                     strokeWidth={1.5}
                                   />
-                                  <span>Report</span>
                                 </Link>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
+                                {isCompleted && (
+                                  <Link
+                                    href={`/reports/${scan.id}`}
+                                    className="h-7 inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-black px-2.5 text-[11px] text-zinc-300 hover:border-zinc-600 hover:text-white transition"
+                                  >
+                                    <FileText
+                                      className="h-3 w-3"
+                                      strokeWidth={1.5}
+                                    />
+                                    <span>Report</span>
+                                  </Link>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
 
-                {/* Pagination */}
                 {totalPages > 1 && (
                   <div className="flex items-center justify-between px-4 py-3 border-t border-zinc-800/80 text-xs text-zinc-400">
                     <span className="tabular-nums">
-                      Halaman {currentPage} dari {totalPages} ({filteredScans.length}{" "}
-                      scan)
+                      Page {currentPage} of {totalPages} ({filteredScans.length}{" "}
+                      scans)
                     </span>
                     <div className="inline-flex items-center gap-1.5">
                       <button
                         type="button"
                         disabled={currentPage <= 1}
                         onClick={() => setPage((p) => Math.max(1, p - 1))}
-                        className="h-7 w-7 inline-flex items-center justify-center rounded-lg border border-zinc-800 bg-black text-zinc-300 hover:border-zinc-600 hover:text-white disabled:opacity-40 transition"
-                        aria-label="Halaman sebelumnya"
+                        className="h-7 w-7 inline-flex items-center justify-center rounded-md border border-zinc-800 bg-black text-zinc-300 hover:border-zinc-600 hover:text-white disabled:opacity-40 transition"
+                        aria-label="Previous page"
                       >
                         <ChevronLeft className="h-3.5 w-3.5" />
                       </button>
@@ -838,8 +1397,8 @@ export default function ScansPage() {
                         onClick={() =>
                           setPage((p) => Math.min(totalPages, p + 1))
                         }
-                        className="h-7 w-7 inline-flex items-center justify-center rounded-lg border border-zinc-800 bg-black text-zinc-300 hover:border-zinc-600 hover:text-white disabled:opacity-40 transition"
-                        aria-label="Halaman berikutnya"
+                        className="h-7 w-7 inline-flex items-center justify-center rounded-md border border-zinc-800 bg-black text-zinc-300 hover:border-zinc-600 hover:text-white disabled:opacity-40 transition"
+                        aria-label="Next page"
                       >
                         <ChevronRight className="h-3.5 w-3.5" />
                       </button>
@@ -852,12 +1411,11 @@ export default function ScansPage() {
         </section>
       </div>
 
-      {/* Start Scan Modal */}
       <Modal
         open={modalOpen}
         onClose={() => !startingScan && setModalOpen(false)}
         title="Start Scan"
-        description="Pilih proyek yang ingin dianalisis. Scan baru akan langsung dimasukkan ke antrean worker."
+        description="Select a project to queue a new security analysis scan."
         maxWidthClass="max-w-md"
         footer={
           <>
@@ -883,22 +1441,23 @@ export default function ScansPage() {
       >
         <div className="space-y-4">
           {startError && (
-            <div className="rounded-xl border border-red-900/80 bg-red-950/40 px-3 py-2 text-xs text-red-200">
-              {startError}
+            <div className="flex items-start gap-2 rounded-xl border border-red-900/80 bg-red-950/40 px-3 py-2.5 text-xs text-red-200">
+              <AlertCircle className="h-4 w-4 shrink-0 text-red-400 mt-0.5" />
+              <span>{startError}</span>
             </div>
           )}
 
           {projects.length === 0 ? (
             <div className="rounded-xl border border-dashed border-zinc-800 bg-black px-4 py-6 text-center space-y-2">
               <p className="text-xs text-zinc-400">
-                Belum ada proyek yang tersedia untuk dipindai.
+                No projects available to scan yet.
               </p>
               <Link
                 href="/projects"
                 onClick={() => setModalOpen(false)}
                 className="inline-block text-xs text-white underline underline-offset-4 hover:text-zinc-300"
               >
-                Buat proyek di halaman Projects
+                Create a project in Projects
               </Link>
             </div>
           ) : (
@@ -908,7 +1467,7 @@ export default function ScansPage() {
                   htmlFor="start-scan-project"
                   className="block text-xs text-zinc-300 mb-1.5"
                 >
-                  Pilih Proyek
+                  Select Project
                 </label>
                 <select
                   id="start-scan-project"
@@ -925,25 +1484,25 @@ export default function ScansPage() {
               </div>
 
               {selectedProject && (
-                <div className="rounded-xl border border-zinc-800 bg-black p-3.5 text-xs space-y-1.5">
-                  <div className="flex items-center justify-between">
+                <div className="rounded-xl border border-zinc-800 bg-black p-3.5 text-xs space-y-2">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-zinc-500">Project ID</span>
-                    <span className="font-mono text-[11px] text-zinc-300">
-                      {selectedProject.id.slice(0, 12)}...
+                    <span className="font-mono text-[11px] text-zinc-300 truncate">
+                      {selectedProject.id}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-zinc-500">Status</span>
                     <span className="capitalize text-zinc-200">
                       {selectedProject.status || "active"}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-zinc-500">Last Scan</span>
                     <span className="text-zinc-300 tabular-nums">
                       {selectedProject.last_scan_at
                         ? formatDateTime(selectedProject.last_scan_at)
-                        : "Belum pernah"}
+                        : "Never"}
                     </span>
                   </div>
                 </div>

@@ -19,7 +19,7 @@ import type { Project } from "@/types/project";
 import AppShell from "@/components/layout/AppShell";
 import Modal from "@/components/ui/Modal";
 
-const MAX_ZIP_BYTES = 50 * 1024 * 1024; // 50 MB
+const MAX_ZIP_BYTES = 50 * 1024 * 1024; // 50 MB (matches backend MAX_ZIP_BYTES)
 
 interface ScanItem {
   id: string;
@@ -68,7 +68,7 @@ function formatDateTime(value: string | null): string {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("id-ID", {
+  return date.toLocaleString("en-US", {
     day: "2-digit",
     month: "short",
     year: "numeric",
@@ -79,7 +79,7 @@ function formatDateTime(value: string | null): string {
 
 function projectStatusBadgeClass(status: string): string {
   if (status.toLowerCase() === "active") {
-    return "border-emerald-900/80 bg-emerald-950/40 text-emerald-300";
+    return "border-emerald-900/70 bg-emerald-950/40 text-emerald-300";
   }
   return "border-zinc-800 bg-zinc-900 text-zinc-400";
 }
@@ -87,13 +87,13 @@ function projectStatusBadgeClass(status: string): string {
 function scanStatusBadgeClass(status: string): string {
   switch (status.toLowerCase()) {
     case "completed":
-      return "border-emerald-900/80 bg-emerald-950/40 text-emerald-300";
+      return "border-emerald-900/70 bg-emerald-950/40 text-emerald-300";
     case "running":
-      return "border-blue-900/80 bg-blue-950/40 text-blue-300";
+      return "border-sky-900/70 bg-sky-950/40 text-sky-300";
     case "queued":
-      return "border-yellow-900/80 bg-yellow-950/40 text-yellow-300";
+      return "border-yellow-900/70 bg-yellow-950/40 text-yellow-300";
     case "failed":
-      return "border-red-900/80 bg-red-950/40 text-red-300";
+      return "border-red-900/70 bg-red-950/40 text-red-300";
     default:
       return "border-zinc-800 bg-black text-zinc-400";
   }
@@ -157,9 +157,7 @@ export default function ProjectDetailPage() {
         router.replace("/login");
         return;
       }
-      setError(
-        err instanceof ApiError ? err.message : "Proyek tidak ditemukan."
-      );
+      setError(err instanceof ApiError ? err.message : "Project not found.");
     } finally {
       setLoading(false);
     }
@@ -183,12 +181,12 @@ export default function ProjectDetailPage() {
       return;
     }
     if (!selected.name.toLowerCase().endsWith(".zip")) {
-      setError("Hanya file .zip yang diizinkan.");
+      setError("Only .zip archives are accepted.");
       setFile(null);
       return;
     }
     if (selected.size > MAX_ZIP_BYTES) {
-      setError("Ukuran file ZIP melebihi batas maksimum 50 MB.");
+      setError("ZIP file exceeds the 50 MB backend limit.");
       setFile(null);
       return;
     }
@@ -215,7 +213,7 @@ export default function ProjectDetailPage() {
       setNotice(
         `${res.message} (${formatBytes(
           res.size_bytes
-        )}). Jalankan scan untuk menganalisis keamanan proyek.`
+        )}). Start a scan to analyze the uploaded source code.`
       );
       await loadAll();
     } catch (err) {
@@ -224,7 +222,7 @@ export default function ProjectDetailPage() {
         return;
       }
       setError(
-        err instanceof ApiError ? err.message : "Gagal mengunggah arsip ZIP."
+        err instanceof ApiError ? err.message : "Failed to upload ZIP archive."
       );
     } finally {
       setUploading(false);
@@ -238,14 +236,14 @@ export default function ProjectDetailPage() {
     setNotice(null);
     try {
       await apiRequest(`/projects/${project.id}/scans`, { method: "POST" });
-      setNotice("Scan berhasil dimasukkan ke antrean worker.");
+      setNotice("Scan queued for worker execution.");
       await loadAll();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         router.replace("/login");
         return;
       }
-      setError(err instanceof ApiError ? err.message : "Gagal memulai scan.");
+      setError(err instanceof ApiError ? err.message : "Failed to start scan.");
     } finally {
       setScanning(false);
     }
@@ -269,8 +267,8 @@ export default function ProjectDetailPage() {
       setProject(res.project);
       setNotice(
         nextStatus === "archived"
-          ? "Proyek berhasil diarsipkan."
-          : "Proyek berhasil dipulihkan ke status active."
+          ? "Project archived."
+          : "Project restored to active."
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -280,7 +278,7 @@ export default function ProjectDetailPage() {
       setError(
         err instanceof ApiError
           ? err.message
-          : "Gagal memperbarui status proyek."
+          : "Failed to update project status."
       );
     } finally {
       setUpdatingStatus(false);
@@ -296,7 +294,7 @@ export default function ProjectDetailPage() {
       router.replace("/projects");
     } catch (err) {
       setError(
-        err instanceof ApiError ? err.message : "Gagal menghapus proyek."
+        err instanceof ApiError ? err.message : "Failed to delete project."
       );
       setDeleting(false);
       setDeleteOpen(false);
@@ -305,6 +303,8 @@ export default function ProjectDetailPage() {
 
   const languages = project ? toStringList(project.languages) : [];
   const frameworks = project ? toStringList(project.frameworks) : [];
+
+  const latestScan = scans[0] ?? null;
   const latestCompletedScan =
     scans.find(
       (s) => s.status.toLowerCase() === "completed" && s.summary !== null
@@ -353,12 +353,12 @@ export default function ProjectDetailPage() {
               <span>Back to Projects</span>
             </Link>
             <div className="flex flex-wrap items-center gap-2.5">
-              <h2 className="text-lg font-semibold text-white truncate">
+              <h1 className="text-xl font-semibold tracking-tight text-white truncate">
                 {project?.name || "Project Detail"}
-              </h2>
+              </h1>
               {project && (
                 <span
-                  className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10px] uppercase tracking-wider ${projectStatusBadgeClass(
+                  className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10px] capitalize ${projectStatusBadgeClass(
                     project.status
                   )}`}
                 >
@@ -368,20 +368,6 @@ export default function ProjectDetailPage() {
             </div>
             {project?.description && (
               <p className="text-xs text-zinc-400">{project.description}</p>
-            )}
-            {project && (
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-zinc-500">
-                <span className="font-mono">ID: {project.id}</span>
-                <span className="tabular-nums">
-                  Created: {formatDateTime(project.created_at)}
-                </span>
-                <span className="tabular-nums">
-                  Last Scan:{" "}
-                  {project.last_scan_at
-                    ? formatDateTime(project.last_scan_at)
-                    : "Belum pernah"}
-                </span>
-              </div>
             )}
           </div>
 
@@ -393,7 +379,10 @@ export default function ProjectDetailPage() {
                 onClick={loadAll}
                 className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950 px-3 text-xs text-zinc-200 hover:border-zinc-600 hover:text-white disabled:opacity-50 transition"
               >
-                <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+                  strokeWidth={1.5}
+                />
                 <span>Refresh</span>
               </button>
               <button
@@ -431,141 +420,242 @@ export default function ProjectDetailPage() {
         </div>
 
         {error && (
-          <div className="flex items-start gap-2.5 rounded-xl border border-red-900/80 bg-red-950/40 px-4 py-3 text-xs text-red-200">
+          <div className="flex items-start gap-2.5 rounded-xl border border-red-900/80 bg-red-950/30 px-4 py-3 text-xs text-red-200">
             <AlertCircle className="h-4 w-4 shrink-0 text-red-400 mt-0.5" />
             <span>{error}</span>
           </div>
         )}
         {notice && (
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-900/80 bg-emerald-950/40 px-4 py-3 text-xs text-emerald-200">
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-900/70 bg-emerald-950/30 px-4 py-3 text-xs text-emerald-200">
             <span>{notice}</span>
             <button
               type="button"
               onClick={() => setNotice(null)}
               className="text-[11px] text-zinc-400 hover:text-white transition"
             >
-              Tutup
+              Dismiss
             </button>
           </div>
         )}
 
         {loading ? (
           <div className="space-y-4">
-            <div className="h-36 rounded-2xl border border-zinc-800 bg-zinc-950 animate-pulse" />
-            <div className="h-44 rounded-2xl border border-zinc-800 bg-zinc-950 animate-pulse" />
+            <div className="h-40 rounded-xl border border-zinc-800 bg-zinc-950 animate-pulse" />
+            <div className="h-44 rounded-xl border border-zinc-800 bg-zinc-950 animate-pulse" />
           </div>
         ) : !project ? (
-          <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-950 p-12 text-center space-y-2">
+          <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-950 p-12 text-center space-y-2">
             <AlertCircle
               className="h-7 w-7 text-zinc-600 mx-auto"
               strokeWidth={1.5}
             />
-            <p className="text-sm font-medium text-white">
-              Proyek tidak ditemukan
-            </p>
+            <p className="text-sm font-medium text-white">Project not found</p>
             <p className="text-xs text-zinc-500">
-              Proyek tidak tersedia atau kamu tidak memiliki akses.
+              This project does not exist or you do not have access.
             </p>
           </div>
         ) : (
           <div className="space-y-5">
-            {/* B. Project Information & E. Findings Summary */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              <section className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 sm:p-6 space-y-4">
-                <div className="pb-3 border-b border-zinc-800/80">
-                  <h3 className="text-sm font-semibold text-white">
-                    Project Information
-                  </h3>
+            {/* B. Project Information */}
+            <section className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 space-y-4">
+              <div className="pb-3 border-b border-zinc-800/80">
+                <h2 className="text-sm font-semibold text-white">
+                  Project Information
+                </h2>
+              </div>
+              <dl className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
+                <div className="col-span-2 sm:col-span-2">
+                  <dt className="text-zinc-500">Project ID</dt>
+                  <dd className="text-zinc-200 font-mono text-[11px] mt-1 break-all">
+                    {project.id}
+                  </dd>
                 </div>
-                <dl className="grid grid-cols-2 gap-4 text-xs">
-                  <div>
-                    <dt className="text-zinc-500">Detected Languages</dt>
-                    <dd className="text-zinc-100 mt-1">
-                      {languages.length > 0 ? (
-                        <div className="flex flex-wrap gap-1">
-                          {languages.map((l) => (
-                            <span
-                              key={l}
-                              className="rounded border border-zinc-800 bg-black px-2 py-0.5 text-[10px] font-mono text-zinc-300"
-                            >
-                              {l}
-                            </span>
-                          ))}
+                <div>
+                  <dt className="text-zinc-500">Created Date</dt>
+                  <dd className="text-zinc-200 tabular-nums mt-1">
+                    {formatDateTime(project.created_at)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-zinc-500">Last Scan</dt>
+                  <dd className="text-zinc-200 tabular-nums mt-1">
+                    {project.last_scan_at
+                      ? formatDateTime(project.last_scan_at)
+                      : "Not scanned"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-zinc-500">Languages</dt>
+                  <dd className="mt-1">
+                    {languages.length > 0 ? (
+                      <div className="flex flex-wrap gap-1">
+                        {languages.map((l) => (
+                          <span
+                            key={l}
+                            className="rounded border border-zinc-800 bg-black px-2 py-0.5 text-[10px] font-mono text-zinc-300"
+                          >
+                            {l}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-zinc-500">Not detected</span>
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-zinc-500">Frameworks</dt>
+                  <dd className="mt-1">
+                    {frameworks.length > 0 ? (
+                      <div className="flex flex-wrap gap-1">
+                        {frameworks.map((f) => (
+                          <span
+                            key={f}
+                            className="rounded border border-zinc-800 bg-black px-2 py-0.5 text-[10px] font-mono text-zinc-300"
+                          >
+                            {f}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-zinc-500">Not detected</span>
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-zinc-500">Total Files / Directories</dt>
+                  <dd className="text-zinc-200 font-medium tabular-nums mt-1">
+                    {project.total_files} / {project.total_dirs}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-zinc-500">Project Size</dt>
+                  <dd className="text-zinc-200 font-medium tabular-nums mt-1">
+                    {formatBytes(project.size_bytes)}
+                  </dd>
+                </div>
+              </dl>
+            </section>
+
+            {/* D. Latest Scan & E. Findings Summary */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              <section className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 space-y-4">
+                <div className="flex items-center justify-between pb-3 border-b border-zinc-800/80">
+                  <h2 className="text-sm font-semibold text-white">
+                    Latest Scan
+                  </h2>
+                  {latestScan && (
+                    <Link
+                      href={`/scans/${latestScan.id}`}
+                      className="inline-flex items-center gap-1 text-xs text-zinc-300 hover:text-white transition"
+                    >
+                      <span>View Details</span>
+                      <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    </Link>
+                  )}
+                </div>
+
+                {!latestScan ? (
+                  <div className="py-5 space-y-3">
+                    <p className="text-xs text-zinc-500">
+                      This project has not been scanned yet.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={scanning || project.size_bytes === 0}
+                      onClick={handleStartScan}
+                      className="h-8 inline-flex items-center gap-1.5 rounded-lg bg-white px-3 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-40 transition"
+                    >
+                      <Play className="h-3 w-3" strokeWidth={2} />
+                      <span>Start First Scan</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-3 gap-3 text-xs">
+                      <div>
+                        <p className="text-zinc-500">Status</p>
+                        <div className="mt-1">
+                          <span
+                            className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wider ${scanStatusBadgeClass(
+                              latestScan.status
+                            )}`}
+                          >
+                            {latestScan.status}
+                          </span>
                         </div>
-                      ) : (
-                        <span className="text-zinc-500">Belum terdeteksi</span>
-                      )}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-zinc-500">Detected Frameworks</dt>
-                    <dd className="text-zinc-100 mt-1">
-                      {frameworks.length > 0 ? (
-                        <div className="flex flex-wrap gap-1">
-                          {frameworks.map((f) => (
-                            <span
-                              key={f}
-                              className="rounded border border-zinc-800 bg-black px-2 py-0.5 text-[10px] font-mono text-zinc-300"
-                            >
-                              {f}
-                            </span>
-                          ))}
+                      </div>
+                      <div>
+                        <p className="text-zinc-500">Duration</p>
+                        <p className="text-zinc-100 font-medium tabular-nums mt-1">
+                          {formatDuration(latestScan.duration_ms)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-zinc-500">Total Findings</p>
+                        <p className="text-zinc-100 font-medium tabular-nums mt-1">
+                          {latestScan.summary
+                            ? latestScan.summary.total_findings
+                            : "—"}
+                        </p>
+                      </div>
+                    </div>
+
+                    {latestScan.summary && (
+                      <div className="grid grid-cols-4 gap-2 pt-3 border-t border-zinc-800/80 text-center">
+                        <div>
+                          <p className="text-[10px] text-red-400">Critical</p>
+                          <p className="text-sm font-semibold text-white tabular-nums mt-0.5">
+                            {latestScan.summary.critical_count}
+                          </p>
                         </div>
-                      ) : (
-                        <span className="text-zinc-500">Belum terdeteksi</span>
-                      )}
-                    </dd>
+                        <div>
+                          <p className="text-[10px] text-orange-400">High</p>
+                          <p className="text-sm font-semibold text-white tabular-nums mt-0.5">
+                            {latestScan.summary.high_count}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] text-yellow-400">Medium</p>
+                          <p className="text-sm font-semibold text-white tabular-nums mt-0.5">
+                            {latestScan.summary.medium_count}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] text-emerald-400">Low</p>
+                          <p className="text-sm font-semibold text-white tabular-nums mt-0.5">
+                            {latestScan.summary.low_count}
+                          </p>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <div>
-                    <dt className="text-zinc-500">Total Files</dt>
-                    <dd className="text-zinc-100 font-medium tabular-nums mt-0.5">
-                      {project.total_files}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-zinc-500">Total Directories</dt>
-                    <dd className="text-zinc-100 font-medium tabular-nums mt-0.5">
-                      {project.total_dirs}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-zinc-500">Project Size</dt>
-                    <dd className="text-zinc-100 font-medium tabular-nums mt-0.5">
-                      {formatBytes(project.size_bytes)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-zinc-500">Entry Points &amp; Configs</dt>
-                    <dd className="text-zinc-500 mt-0.5">
-                      Belum disediakan oleh backend
-                    </dd>
-                  </div>
-                </dl>
+                )}
               </section>
 
-              <section className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 sm:p-6 space-y-4">
+              <section className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 space-y-4">
                 <div className="flex items-center justify-between pb-3 border-b border-zinc-800/80">
-                  <h3 className="text-sm font-semibold text-white">
+                  <h2 className="text-sm font-semibold text-white">
                     Findings Summary
-                  </h3>
+                  </h2>
                   <Link
                     href={`/findings?project_id=${project.id}`}
-                    className="inline-flex items-center gap-1 text-xs text-zinc-200 hover:text-white transition"
+                    className="inline-flex items-center gap-1 text-xs text-zinc-300 hover:text-white transition"
                   >
-                    <span>View Findings</span>
+                    <span>Open Findings</span>
                     <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.5} />
                   </Link>
                 </div>
 
                 {!latestSummary ? (
-                  <p className="text-xs text-zinc-500 py-4">
-                    Belum ada scan yang selesai untuk menampilkan ringkasan
-                    temuan final.
+                  <p className="text-xs text-zinc-500 py-5">
+                    No completed scan available yet. Running or failed scans are
+                    not treated as final analysis results.
                   </p>
                 ) : (
                   <div className="space-y-3">
                     <div className="flex items-center justify-between text-xs text-zinc-400">
-                      <span>Total Findings (scan selesai terakhir)</span>
+                      <span>Latest completed scan findings</span>
                       <span className="font-semibold text-white tabular-nums">
                         {totalFindings}
                       </span>
@@ -586,7 +676,7 @@ export default function ProjectDetailPage() {
                               <span className="text-zinc-500">({pct}%)</span>
                             </span>
                           </div>
-                          <div className="h-2 w-full rounded-full bg-zinc-900 overflow-hidden">
+                          <div className="h-1.5 w-full rounded-full bg-zinc-900 overflow-hidden">
                             <div
                               className={`h-full rounded-full ${row.barClass}`}
                               style={{ width: `${pct}%` }}
@@ -600,17 +690,35 @@ export default function ProjectDetailPage() {
               </section>
             </div>
 
-            {/* Upload ZIP */}
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 sm:p-6 space-y-3">
+            {/* C. Project Structure */}
+            <section className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 space-y-3">
+              <div className="flex items-center gap-2 pb-3 border-b border-zinc-800/80">
+                <FolderTree
+                  className="h-4 w-4 text-zinc-400"
+                  strokeWidth={1.5}
+                />
+                <h2 className="text-sm font-semibold text-white">
+                  Project Structure
+                </h2>
+              </div>
+              <p className="text-xs text-zinc-500">
+                A directory tree endpoint is not currently provided by the
+                backend API. Actual file and folder structure will render here
+                once the backend exposes it.
+              </p>
+            </section>
+
+            {/* Upload Source Code (.zip) */}
+            <section className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 space-y-3">
               <div className="flex items-center gap-2">
                 <Upload className="h-4 w-4 text-zinc-400" strokeWidth={1.5} />
-                <h3 className="text-sm font-semibold text-white">
+                <h2 className="text-sm font-semibold text-white">
                   Upload Source Code (.zip)
-                </h3>
+                </h2>
               </div>
               <p className="text-xs text-zinc-400">
-                Maksimum 50 MB. Mengunggah arsip baru akan menggantikan arsip
-                proyek sebelumnya.
+                Maximum 50 MB. Uploading a new archive replaces the previous
+                ZIP stored for this project.
               </p>
               <form
                 onSubmit={handleUpload}
@@ -643,60 +751,40 @@ export default function ProjectDetailPage() {
               </form>
             </section>
 
-            {/* C. Project Structure */}
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-950 p-5 sm:p-6 space-y-3">
-              <div className="flex items-center gap-2 pb-3 border-b border-zinc-800/80">
-                <FolderTree
-                  className="h-4 w-4 text-zinc-400"
-                  strokeWidth={1.5}
-                />
-                <h3 className="text-sm font-semibold text-white">
-                  Project Structure
-                </h3>
-              </div>
-              <p className="text-xs text-zinc-500">
-                Endpoint struktur direktori proyek belum tersedia di backend
-                Argus. Tree explorer akan ditampilkan secara otomatis setelah
-                backend menyediakan daftar file dan direktori aktual.
-              </p>
-            </section>
-
-            {/* D. Scan History */}
-            <section className="rounded-2xl border border-zinc-800 bg-zinc-950 overflow-hidden">
-              <div className="px-5 py-4 border-b border-zinc-800/80 flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-white">
+            {/* F. Scan History */}
+            <section className="rounded-xl border border-zinc-800 bg-zinc-950 overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-zinc-800/80 flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-white">
                   Scan History
-                </h3>
+                </h2>
                 <span className="text-[11px] text-zinc-500 tabular-nums">
-                  {scans.length} scan
+                  {scans.length} {scans.length === 1 ? "scan" : "scans"}
                 </span>
               </div>
 
               {scans.length === 0 ? (
                 <div className="p-8 text-center text-xs text-zinc-500">
-                  Proyek ini belum pernah dipindai.
+                  No scans recorded for this project yet.
                 </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-zinc-800/80 bg-black/50 text-[10px] uppercase tracking-wider text-zinc-500">
-                        <th className="py-3 px-4 font-medium">Scan ID</th>
-                        <th className="py-3 px-4 font-medium">Status</th>
-                        <th className="py-3 px-4 font-medium">Started At</th>
-                        <th className="py-3 px-4 font-medium">Duration</th>
-                        <th className="py-3 px-4 font-medium text-right">
+                        <th className="py-2.5 px-4 font-medium">Scan ID</th>
+                        <th className="py-2.5 px-4 font-medium">Status</th>
+                        <th className="py-2.5 px-4 font-medium">Started At</th>
+                        <th className="py-2.5 px-4 font-medium">Completed At</th>
+                        <th className="py-2.5 px-4 font-medium">Duration</th>
+                        <th className="py-2.5 px-4 font-medium text-right">
                           Findings
                         </th>
-                        <th className="py-3 px-4 font-medium text-right">
-                          Critical
-                        </th>
-                        <th className="py-3 px-4 font-medium text-right">
-                          Actions
+                        <th className="py-2.5 px-4 font-medium text-right">
+                          Details
                         </th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-zinc-800/80 text-xs">
+                    <tbody className="divide-y divide-zinc-800/70 text-xs">
                       {scans.map((scan) => (
                         <tr
                           key={scan.id}
@@ -707,7 +795,7 @@ export default function ProjectDetailPage() {
                           </td>
                           <td className="py-3 px-4 whitespace-nowrap">
                             <span
-                              className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10px] uppercase tracking-wider ${scanStatusBadgeClass(
+                              className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wider ${scanStatusBadgeClass(
                                 scan.status
                               )}`}
                             >
@@ -717,27 +805,21 @@ export default function ProjectDetailPage() {
                           <td className="py-3 px-4 text-zinc-400 whitespace-nowrap tabular-nums">
                             {formatDateTime(scan.started_at || scan.created_at)}
                           </td>
+                          <td className="py-3 px-4 text-zinc-400 whitespace-nowrap tabular-nums">
+                            {formatDateTime(scan.completed_at)}
+                          </td>
                           <td className="py-3 px-4 text-zinc-300 whitespace-nowrap tabular-nums">
                             {formatDuration(scan.duration_ms)}
                           </td>
                           <td className="py-3 px-4 text-right text-zinc-100 tabular-nums">
                             {scan.summary ? scan.summary.total_findings : "—"}
                           </td>
-                          <td
-                            className={`py-3 px-4 text-right tabular-nums ${
-                              scan.summary && scan.summary.critical_count > 0
-                                ? "text-red-400 font-semibold"
-                                : "text-zinc-500"
-                            }`}
-                          >
-                            {scan.summary ? scan.summary.critical_count : "—"}
-                          </td>
                           <td className="py-3 px-4 text-right whitespace-nowrap">
                             <Link
                               href={`/scans/${scan.id}`}
-                              className="h-7 inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-black px-2.5 text-[11px] text-zinc-200 hover:border-zinc-500 hover:text-white transition"
+                              className="h-7 inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-black px-2.5 text-[11px] text-zinc-200 hover:border-zinc-500 hover:text-white transition"
                             >
-                              <span>View Scan</span>
+                              <span>View Details</span>
                               <ArrowUpRight
                                 className="h-3 w-3"
                                 strokeWidth={1.5}
@@ -760,7 +842,7 @@ export default function ProjectDetailPage() {
         open={deleteOpen}
         onClose={() => !deleting && setDeleteOpen(false)}
         title="Delete Project"
-        description="Tindakan ini tidak dapat dibatalkan dan akan menghapus proyek beserta riwayat scan terkait di database."
+        description="This permanently removes the project and its associated scan records."
         maxWidthClass="max-w-md"
         footer={
           <>
@@ -784,9 +866,8 @@ export default function ProjectDetailPage() {
         }
       >
         <p className="text-xs text-zinc-300">
-          Apakah kamu yakin ingin menghapus proyek{" "}
-          <strong className="text-white">{project?.name}</strong> secara
-          permanen?
+          Are you sure you want to permanently delete{" "}
+          <strong className="text-white">{project?.name}</strong>?
         </p>
       </Modal>
     </AppShell>
