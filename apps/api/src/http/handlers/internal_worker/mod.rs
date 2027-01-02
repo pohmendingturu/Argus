@@ -113,6 +113,7 @@ pub async fn claim_job(
         RETURNING s.id AS scan_id, s.project_id, p.name AS project_name
         "#,
     )
+    .persistent(false)
     .fetch_optional(pool)
     .await
     .map_err(|_| {
@@ -166,6 +167,7 @@ pub async fn complete_job(
         WHERE id = $4
         "#,
     )
+    .persistent(false)
     .bind(&final_status)
     .bind(payload.duration_ms)
     .bind(payload.error_message.as_deref())
@@ -194,6 +196,7 @@ pub async fn complete_job(
             VALUES ($1, $2, $3, $4, $5)
             "#,
         )
+        .persistent(false)
         .bind(scan_id)
         .bind(tool.tool_name.trim())
         .bind(tool.tool_version.as_deref())
@@ -228,6 +231,7 @@ pub async fn complete_job(
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'open', $11)
             "#,
         )
+        .persistent(false)
         .bind(scan_id)
         .bind(f.rule_id.trim())
         .bind(f.category.trim().to_lowercase())
@@ -272,6 +276,7 @@ pub async fn complete_job(
             low_count = EXCLUDED.low_count
         "#,
     )
+    .persistent(false)
     .bind(scan_id)
     .bind(s.total_findings)
     .bind(s.critical_count)

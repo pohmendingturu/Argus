@@ -123,6 +123,7 @@ pub async fn record_audit_log(
         VALUES ($1, $2, 'user', $1, $3)
         "#,
     )
+    .persistent(false)
     .bind(user_id)
     .bind(action)
     .bind(metadata)
@@ -144,6 +145,7 @@ pub async fn create_notification(
         VALUES ($1, $2, $3, $4, $5)
         "#,
     )
+    .persistent(false)
     .bind(user_id)
     .bind(category)
     .bind(title)
@@ -209,6 +211,7 @@ pub async fn update_profile(
         RETURNING id, name, username, email, avatar_path, created_at, updated_at
         "#,
     )
+    .persistent(false)
     .bind(name)
     .bind(&username)
     .bind(auth_user.id)
@@ -286,6 +289,7 @@ pub async fn change_password(
     let current_hash = sqlx::query_scalar::<_, String>(
         "SELECT password_hash FROM users WHERE id = $1",
     )
+    .persistent(false)
     .bind(auth_user.id)
     .fetch_optional(pool)
     .await
@@ -330,6 +334,7 @@ pub async fn change_password(
         .to_string();
 
     sqlx::query("UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2")
+        .persistent(false)
         .bind(&new_hash)
         .bind(auth_user.id)
         .execute(pool)
@@ -350,6 +355,7 @@ pub async fn change_password(
             WHERE user_id = $1 AND revoked_at IS NULL AND token_hash <> $2
             "#,
         )
+        .persistent(false)
         .bind(auth_user.id)
         .bind(hash)
         .execute(pool)
@@ -428,6 +434,7 @@ pub async fn list_sessions(
         ORDER BY last_active_at DESC
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .fetch_all(pool)
     .await
@@ -479,6 +486,7 @@ pub async fn revoke_session(
         WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL
         "#,
     )
+    .persistent(false)
     .bind(session_id)
     .bind(auth_user.id)
     .execute(pool)
@@ -534,6 +542,7 @@ pub async fn revoke_other_sessions(
         WHERE user_id = $1 AND revoked_at IS NULL AND token_hash <> $2
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .bind(&current_hash)
     .execute(pool)
@@ -588,6 +597,7 @@ pub async fn security_activity(
         LIMIT 30
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .fetch_all(pool)
     .await
@@ -646,6 +656,7 @@ pub async fn get_preferences(
         WHERE user_id = $1
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .fetch_optional(pool)
     .await
@@ -726,6 +737,7 @@ pub async fn update_preferences(
         RETURNING theme, language, timezone, date_format, default_landing_page, compact_mode
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .bind(&theme)
     .bind(&language)
@@ -813,6 +825,7 @@ pub async fn get_scan_config(
         WHERE user_id = $1
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .fetch_optional(pool)
     .await
@@ -905,6 +918,7 @@ pub async fn update_scan_config(
             updated_at = NOW()
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .bind(payload.enable_security_analysis)
     .bind(payload.enable_code_quality)
@@ -996,6 +1010,7 @@ pub async fn get_notification_preferences(
         WHERE user_id = $1
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .fetch_optional(pool)
     .await
@@ -1044,6 +1059,7 @@ pub async fn update_notification_preferences(
                   project_activity, account_security_alerts, in_app_enabled, email_enabled
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .bind(payload.scan_completed)
     .bind(payload.scan_failed)
@@ -1103,6 +1119,7 @@ pub async fn list_notifications(
         LIMIT 25
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .fetch_all(pool)
     .await
@@ -1140,6 +1157,7 @@ pub async fn mark_notification_read(
         WHERE id = $1 AND user_id = $2
         "#,
     )
+    .persistent(false)
     .bind(notification_id)
     .bind(auth_user.id)
     .execute(pool)
@@ -1179,6 +1197,7 @@ pub async fn mark_all_notifications_read(
         WHERE user_id = $1 AND is_read = FALSE
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .execute(pool)
     .await
@@ -1217,6 +1236,7 @@ pub async fn delete_scan_history(
         WHERE project_id IN (SELECT id FROM projects WHERE user_id = $1)
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .execute(pool)
     .await
@@ -1231,6 +1251,7 @@ pub async fn delete_scan_history(
     let _ = sqlx::query(
         "UPDATE projects SET last_scan_at = NULL, updated_at = NOW() WHERE user_id = $1",
     )
+    .persistent(false)
     .bind(auth_user.id)
     .execute(pool)
     .await;
@@ -1297,6 +1318,7 @@ pub async fn export_account_data(
         WHERE id = $1
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .fetch_one(pool)
     .await
@@ -1314,6 +1336,7 @@ pub async fn export_account_data(
         WHERE user_id = $1
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .fetch_optional(pool)
     .await
@@ -1330,6 +1353,7 @@ pub async fn export_account_data(
         WHERE user_id = $1
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .fetch_optional(pool)
     .await
@@ -1358,6 +1382,7 @@ pub async fn export_account_data(
         WHERE user_id = $1
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .fetch_optional(pool)
     .await
@@ -1374,6 +1399,7 @@ pub async fn export_account_data(
         ORDER BY created_at DESC
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .fetch_all(pool)
     .await
@@ -1390,6 +1416,7 @@ pub async fn export_account_data(
         ORDER BY s.created_at DESC
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .fetch_all(pool)
     .await
@@ -1442,6 +1469,7 @@ pub async fn delete_account(
     let row = sqlx::query_as::<_, UserAuthRow>(
         "SELECT email, password_hash FROM users WHERE id = $1",
     )
+    .persistent(false)
     .bind(auth_user.id)
     .fetch_optional(pool)
     .await
@@ -1487,11 +1515,13 @@ pub async fn delete_account(
         VALUES (NULL, 'privacy.account_deleted', 'user', NULL, $1)
         "#,
     )
+    .persistent(false)
     .bind(json!({ "deleted_at": Utc::now() }))
     .execute(pool)
     .await;
 
     sqlx::query("DELETE FROM users WHERE id = $1")
+        .persistent(false)
         .bind(auth_user.id)
         .execute(pool)
         .await
@@ -1528,6 +1558,7 @@ pub async fn get_about_info(
             ORDER BY tool_name, created_at DESC
             "#,
         )
+        .persistent(false)
         .fetch_all(pool)
         .await
         .unwrap_or_default()
@@ -1631,6 +1662,7 @@ pub async fn upload_avatar(
     let previous_avatar: Option<String> = sqlx::query_scalar(
         "SELECT avatar_path FROM users WHERE id = $1",
     )
+    .persistent(false)
     .bind(auth_user.id)
     .fetch_optional(pool)
     .await
@@ -1646,6 +1678,7 @@ pub async fn upload_avatar(
         RETURNING id, name, username, email, avatar_path, created_at, updated_at
         "#,
     )
+    .persistent(false)
     .bind(&public_url)
     .bind(auth_user.id)
     .fetch_one(pool)
@@ -1682,6 +1715,7 @@ pub async fn delete_avatar(
     let previous_avatar: Option<String> = sqlx::query_scalar(
         "SELECT avatar_path FROM users WHERE id = $1",
     )
+    .persistent(false)
     .bind(auth_user.id)
     .fetch_optional(pool)
     .await
@@ -1697,6 +1731,7 @@ pub async fn delete_avatar(
         RETURNING id, name, username, email, avatar_path, created_at, updated_at
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .fetch_one(pool)
     .await
@@ -1756,6 +1791,7 @@ pub async fn request_email_change(
     let row = sqlx::query_as::<_, UserAuthRow>(
         "SELECT email, password_hash FROM users WHERE id = $1",
     )
+    .persistent(false)
     .bind(auth_user.id)
     .fetch_optional(pool)
     .await
@@ -1798,6 +1834,7 @@ pub async fn request_email_change(
     let existing: Option<Uuid> = sqlx::query_scalar(
         "SELECT id FROM users WHERE LOWER(email) = $1",
     )
+    .persistent(false)
     .bind(&new_email)
     .fetch_optional(pool)
     .await
@@ -1827,6 +1864,7 @@ pub async fn request_email_change(
         VALUES ($1, $2, $3, $4)
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .bind(&new_email)
     .bind(&token_hash)
@@ -1902,6 +1940,7 @@ pub async fn confirm_email_change(
         WHERE token_hash = $1 AND user_id = $2 AND used_at IS NULL AND expires_at > NOW()
         "#,
     )
+    .persistent(false)
     .bind(&token_hash)
     .bind(auth_user.id)
     .fetch_optional(pool)
@@ -1927,6 +1966,7 @@ pub async fn confirm_email_change(
         RETURNING id, name, username, email, avatar_path, created_at, updated_at
         "#,
     )
+    .persistent(false)
     .bind(&req.new_email)
     .bind(req.user_id)
     .fetch_one(pool)
@@ -1947,6 +1987,7 @@ pub async fn confirm_email_change(
     })?;
 
     let _ = sqlx::query("UPDATE email_change_requests SET used_at = NOW() WHERE id = $1")
+        .persistent(false)
         .bind(req.id)
         .execute(pool)
         .await;
@@ -1991,6 +2032,7 @@ pub async fn send_test_notification_email(
     })?;
 
     let email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+        .persistent(false)
         .bind(auth_user.id)
         .fetch_optional(pool)
         .await
@@ -2039,6 +2081,7 @@ async fn replace_recovery_codes(
     user_id: Uuid,
 ) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query("DELETE FROM user_recovery_codes WHERE user_id = $1")
+        .persistent(false)
         .bind(user_id)
         .execute(pool)
         .await?;
@@ -2048,6 +2091,7 @@ async fn replace_recovery_codes(
         let normalized = totp::normalize_recovery_code(code);
         let code_hash = hash_token(&normalized);
         sqlx::query("INSERT INTO user_recovery_codes (user_id, code_hash) VALUES ($1, $2)")
+            .persistent(false)
             .bind(user_id)
             .bind(code_hash)
             .execute(pool)
@@ -2068,6 +2112,7 @@ pub async fn get_totp_status(
     })?;
 
     let enabled: bool = sqlx::query_scalar("SELECT totp_enabled FROM users WHERE id = $1")
+        .persistent(false)
         .bind(auth_user.id)
         .fetch_optional(pool)
         .await
@@ -2082,6 +2127,7 @@ pub async fn get_totp_status(
     let remaining_codes: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM user_recovery_codes WHERE user_id = $1 AND used_at IS NULL",
     )
+    .persistent(false)
     .bind(auth_user.id)
     .fetch_one(pool)
     .await
@@ -2106,6 +2152,7 @@ pub async fn setup_totp(
 
     let (email, enabled): (String, bool) =
         sqlx::query_as("SELECT email, totp_enabled FROM users WHERE id = $1")
+            .persistent(false)
             .bind(auth_user.id)
             .fetch_optional(pool)
             .await
@@ -2135,6 +2182,7 @@ pub async fn setup_totp(
         .map_err(|msg| (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "message": msg }))))?;
 
     sqlx::query("UPDATE users SET totp_pending_secret = $1, updated_at = NOW() WHERE id = $2")
+        .persistent(false)
         .bind(&secret)
         .bind(auth_user.id)
         .execute(pool)
@@ -2167,6 +2215,7 @@ pub async fn enable_totp(
 
     let pending_secret: Option<String> =
         sqlx::query_scalar("SELECT totp_pending_secret FROM users WHERE id = $1")
+            .persistent(false)
             .bind(auth_user.id)
             .fetch_optional(pool)
             .await
@@ -2199,6 +2248,7 @@ pub async fn enable_totp(
         WHERE id = $2
         "#,
     )
+    .persistent(false)
     .bind(&secret)
     .bind(auth_user.id)
     .execute(pool)
@@ -2249,6 +2299,7 @@ pub async fn disable_totp(
     })?;
 
     let password_hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1")
+        .persistent(false)
         .bind(auth_user.id)
         .fetch_optional(pool)
         .await
@@ -2288,6 +2339,7 @@ pub async fn disable_totp(
         WHERE id = $1
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .execute(pool)
     .await
@@ -2299,6 +2351,7 @@ pub async fn disable_totp(
     })?;
 
     let _ = sqlx::query("DELETE FROM user_recovery_codes WHERE user_id = $1")
+        .persistent(false)
         .bind(auth_user.id)
         .execute(pool)
         .await;
@@ -2322,6 +2375,7 @@ pub async fn regenerate_recovery_codes(
 
     let (password_hash, enabled): (String, bool) =
         sqlx::query_as("SELECT password_hash, totp_enabled FROM users WHERE id = $1")
+            .persistent(false)
             .bind(auth_user.id)
             .fetch_optional(pool)
             .await

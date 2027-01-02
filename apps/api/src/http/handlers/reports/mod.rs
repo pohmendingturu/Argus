@@ -115,6 +115,7 @@ async fn load_full_report(
         WHERE s.id = $1 AND p.user_id = $2
         "#,
     )
+    .persistent(false)
     .bind(scan_id)
     .bind(user_id)
     .fetch_optional(pool)
@@ -140,6 +141,7 @@ async fn load_full_report(
         ORDER BY tool_name ASC
         "#,
     )
+    .persistent(false)
     .bind(scan_id)
     .fetch_all(pool)
     .await
@@ -157,6 +159,7 @@ async fn load_full_report(
         WHERE scan_id = $1
         "#,
     )
+    .persistent(false)
     .bind(scan_id)
     .fetch_optional(pool)
     .await
@@ -188,6 +191,7 @@ async fn load_full_report(
         ORDER BY category ASC
         "#,
     )
+    .persistent(false)
     .bind(scan_id)
     .fetch_all(pool)
     .await
@@ -215,6 +219,7 @@ async fn load_full_report(
             created_at DESC
         "#,
     )
+    .persistent(false)
     .bind(scan_id)
     .fetch_all(pool)
     .await

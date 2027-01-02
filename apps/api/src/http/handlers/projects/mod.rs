@@ -133,6 +133,7 @@ pub async fn list_projects(
         ORDER BY created_at DESC
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .fetch_all(pool)
     .await
@@ -182,6 +183,7 @@ pub async fn create_project(
                   created_at, updated_at
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .bind(name)
     .bind(description)
@@ -219,6 +221,7 @@ pub async fn get_project(
         WHERE id = $1 AND user_id = $2
         "#,
     )
+    .persistent(false)
     .bind(project_id)
     .bind(auth_user.id)
     .fetch_optional(pool)
@@ -300,6 +303,7 @@ pub async fn update_project(
                   created_at, updated_at
         "#,
     )
+    .persistent(false)
     .bind(next_name)
     .bind(next_description)
     .bind(next_status)
@@ -337,6 +341,7 @@ pub async fn delete_project(
     })?;
 
     let result = sqlx::query("DELETE FROM projects WHERE id = $1 AND user_id = $2")
+        .persistent(false)
         .bind(project_id)
         .bind(auth_user.id)
         .execute(pool)
@@ -374,6 +379,7 @@ pub async fn get_project_scan_config(
     let exists = sqlx::query_scalar::<_, Uuid>(
         "SELECT id FROM projects WHERE id = $1 AND user_id = $2",
     )
+    .persistent(false)
     .bind(project_id)
     .bind(auth_user.id)
     .fetch_optional(pool)
@@ -402,6 +408,7 @@ pub async fn get_project_scan_config(
         WHERE project_id = $1
         "#,
     )
+    .persistent(false)
     .bind(project_id)
     .fetch_optional(pool)
     .await
@@ -480,6 +487,7 @@ pub async fn update_project_scan_config(
     let exists = sqlx::query_scalar::<_, Uuid>(
         "SELECT id FROM projects WHERE id = $1 AND user_id = $2",
     )
+    .persistent(false)
     .bind(project_id)
     .bind(auth_user.id)
     .fetch_optional(pool)
@@ -518,6 +526,7 @@ pub async fn update_project_scan_config(
             updated_at = NOW()
         "#,
     )
+    .persistent(false)
     .bind(project_id)
     .bind(payload.enable_security_analysis)
     .bind(payload.enable_code_quality)
@@ -539,6 +548,7 @@ pub async fn update_project_scan_config(
     let _ = sqlx::query(
         "UPDATE projects SET updated_at = NOW() WHERE id = $1 AND user_id = $2",
     )
+    .persistent(false)
     .bind(project_id)
     .bind(auth_user.id)
     .execute(pool)
@@ -573,6 +583,7 @@ pub async fn upload_project_zip(
     let exists = sqlx::query_scalar::<_, Uuid>(
         "SELECT id FROM projects WHERE id = $1 AND user_id = $2",
     )
+    .persistent(false)
     .bind(project_id)
     .bind(auth_user.id)
     .fetch_optional(pool)
@@ -649,6 +660,7 @@ pub async fn upload_project_zip(
     }
 
     sqlx::query("UPDATE projects SET size_bytes = $1, updated_at = NOW() WHERE id = $2")
+        .persistent(false)
         .bind(saved_bytes as i64)
         .bind(project_id)
         .execute(pool)

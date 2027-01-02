@@ -201,6 +201,7 @@ pub async fn list_findings(
         ORDER BY f.created_at DESC
         "#,
     )
+    .persistent(false)
     .bind(auth_user.id)
     .bind(filter.project_id)
     .bind(filter.scan_id)
@@ -248,6 +249,7 @@ pub async fn list_scan_findings(
         WHERE s.id = $1 AND p.user_id = $2
         "#,
     )
+    .persistent(false)
     .bind(scan_id)
     .bind(auth_user.id)
     .fetch_optional(pool)
@@ -331,6 +333,7 @@ pub async fn list_scan_findings(
         ORDER BY f.created_at DESC
         "#,
     )
+    .persistent(false)
     .bind(scan_id)
     .bind(auth_user.id)
     .bind(severity)
@@ -393,6 +396,7 @@ pub async fn get_finding(
         WHERE f.id = $1 AND p.user_id = $2
         "#,
     )
+    .persistent(false)
     .bind(finding_id)
     .bind(auth_user.id)
     .fetch_optional(pool)
@@ -460,6 +464,7 @@ pub async fn update_finding_status(
                   f.updated_at
         "#,
     )
+    .persistent(false)
     .bind(&new_status)
     .bind(finding_id)
     .bind(auth_user.id)

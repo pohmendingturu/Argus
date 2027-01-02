@@ -65,6 +65,7 @@ pub async fn create_scan(
     let owns_project = sqlx::query_scalar::<_, Uuid>(
         "SELECT id FROM projects WHERE id = $1 AND user_id = $2",
     )
+    .persistent(false)
     .bind(project_id)
     .bind(auth_user.id)
     .fetch_optional(pool)
@@ -91,6 +92,7 @@ pub async fn create_scan(
                   started_at, completed_at, created_at, updated_at
         "#,
     )
+    .persistent(false)
     .bind(project_id)
     .fetch_one(pool)
     .await
@@ -107,6 +109,7 @@ pub async fn create_scan(
         VALUES ($1, 0, 0, 0, 0, 0)
         "#,
     )
+    .persistent(false)
     .bind(scan.id)
     .execute(pool)
     .await
@@ -135,6 +138,7 @@ pub async fn list_project_scans(
     let owns_project = sqlx::query_scalar::<_, Uuid>(
         "SELECT id FROM projects WHERE id = $1 AND user_id = $2",
     )
+    .persistent(false)
     .bind(project_id)
     .bind(auth_user.id)
     .fetch_optional(pool)
@@ -162,6 +166,7 @@ pub async fn list_project_scans(
         ORDER BY created_at DESC
         "#,
     )
+    .persistent(false)
     .bind(project_id)
     .fetch_all(pool)
     .await
@@ -196,6 +201,7 @@ pub async fn get_scan(
         WHERE s.id = $1 AND p.user_id = $2
         "#,
     )
+    .persistent(false)
     .bind(scan_id)
     .bind(auth_user.id)
     .fetch_optional(pool)
@@ -220,6 +226,7 @@ pub async fn get_scan(
         WHERE scan_id = $1
         "#,
     )
+    .persistent(false)
     .bind(scan.id)
     .fetch_optional(pool)
     .await

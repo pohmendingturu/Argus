@@ -161,6 +161,7 @@ async fn record_session(
         VALUES ($1, $2, $3, $4, $5, $6)
         "#,
     )
+    .persistent(false)
     .bind(user_id)
     .bind(token_hash)
     .bind(device_name)
@@ -218,6 +219,7 @@ pub async fn register(
         RETURNING id, name, username, email, avatar_path, created_at
         "#,
     )
+    .persistent(false)
     .bind(name)
     .bind(&email)
     .bind(&password_hash)
@@ -284,6 +286,7 @@ pub async fn login(
         WHERE email = $1
         "#,
     )
+    .persistent(false)
     .bind(&email)
     .fetch_optional(pool)
     .await
@@ -400,6 +403,7 @@ pub async fn verify_2fa_login(
         WHERE id = $1
         "#,
     )
+    .persistent(false)
     .bind(token_data.claims.sub)
     .fetch_optional(pool)
     .await
@@ -442,6 +446,7 @@ pub async fn verify_2fa_login(
                 RETURNING id
                 "#,
             )
+            .persistent(false)
             .bind(row.id)
             .bind(code_hash)
             .fetch_optional(pool)
@@ -500,6 +505,7 @@ pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Json<V
         let _ = sqlx::query(
             "UPDATE user_sessions SET revoked_at = NOW() WHERE token_hash = $1 AND revoked_at IS NULL",
         )
+        .persistent(false)
         .bind(token_hash)
         .execute(pool)
         .await;
@@ -522,6 +528,7 @@ pub async fn me(
     let user = sqlx::query_as::<_, UserResponse>(
         "SELECT id, name, username, email, avatar_path, created_at FROM users WHERE id = $1",
     )
+    .persistent(false)
     .bind(auth_user.id)
     .fetch_optional(pool)
     .await
